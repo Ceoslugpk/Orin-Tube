@@ -1,3 +1,36 @@
+## 0 · Read this first (round 29)
+
+The round-27 handoff below says no Kotlin in this repo has ever been compiled.
+That is no longer true, and the first attempt is what broke `0.1.0+27`:
+
+> `OrinMediaSession.kt:309` — `Unresolved reference 'SEMANTIC_ACTION_PLAY'`
+
+Four `Notification.Action.SEMANTIC_ACTION_*` names were invented; they do not
+exist at any API level. They are gone (media transport is `PlaybackState`, which
+the session already publishes), the notification's action list is built from what
+exists, and the small icon is now a real silhouette (`R.drawable.ic_stat_orin`)
+instead of the launcher disc. Full write-up: `docs/round29-build-fix.md`.
+
+**Install `0.1.0+29`**, not `+27`: it is the first build whose Kotlin half has
+been through a compiler.
+
+To keep it that way, `tool/check_kotlin.sh` compiles all five Kotlin files
+against a real `android.jar` in about nine seconds:
+
+```sh
+curl -o /tmp/platform-36.zip https://dl.google.com/android/repository/platform-36_r01.zip
+unzip -d /tmp/sdk /tmp/platform-36.zip '*/android.jar'
+tool/check_kotlin.sh /tmp/sdk/android-36/android.jar      # -> kotlin: OK
+```
+
+Run it before every build. It is not a substitute for Gradle — resource merging,
+R8 and the manifest are still Gradle's job — but it is exactly the class of error
+that got through last time, and it costs less than a minute.
+
+The splash and the icons are in this build too (round 28): the animated mark with
+its halo and wordmark, the brand launch window, and the generated icon set for
+Android, iOS, macOS, Windows and Linux. See `docs/round28-branding.md`.
+
 # Round 27 — build and test handoff
 
 Everything in this round that could be written has been written, tested and
