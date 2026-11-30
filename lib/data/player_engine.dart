@@ -125,6 +125,16 @@ class PlayerEngine extends ChangeNotifier {
   /// One URL carrying both tracks (HLS) rather than the usual pair.
   bool get isSingleStream => _single;
   core.StreamInfo? get info => _info;
+
+  /// Sets the stream info without opening a stream, for tests that only need the
+  /// metadata (a lock screen card, a title). Opening a real stream needs libmpv,
+  /// which a unit test does not have.
+  @visibleForTesting
+  void debugSetInfo(core.StreamInfo info) {
+    _info = info;
+    notifyListeners();
+  }
+
   List<core.SponsorSegment> get segments => _segments;
 
   /// True once the audio track reports end-of-stream. The page uses this to
