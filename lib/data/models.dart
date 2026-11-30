@@ -680,6 +680,7 @@ class OrinSettings {
     this.doubleTapSeek = true,
     this.holdToSpeedUp = true,
     this.pinchGestures = true,
+    this.autoFullscreen = false,
     this.dataSaver = false,
     this.resizeMode = 'fit',
     this.fullscreenOrientation = 'landscape',
@@ -762,6 +763,13 @@ class OrinSettings {
   /// not: a two-finger way into and out of fullscreen without hunting for a
   /// button.
   final bool pinchGestures;
+
+  /// Turning the phone sideways goes fullscreen, and turning it back leaves.
+  ///
+  /// Off by default: plenty of people hold a phone sideways to read a feed, and
+  /// LibreTube ships it off for the same reason. Android and iOS only — on a
+  /// desktop the window is already whatever shape the user dragged it to.
+  final bool autoFullscreen;
 
   /// Caps video at 480p and audio at ~64 kbit/s — see `data/stream_policy.dart`.
   final bool dataSaver;
@@ -924,6 +932,7 @@ class OrinSettings {
     bool? doubleTapSeek,
     bool? holdToSpeedUp,
     bool? pinchGestures,
+    bool? autoFullscreen,
     bool? dataSaver,
     String? audioQuality,
     String? resizeMode,
@@ -972,6 +981,7 @@ class OrinSettings {
         doubleTapSeek: doubleTapSeek ?? this.doubleTapSeek,
         holdToSpeedUp: holdToSpeedUp ?? this.holdToSpeedUp,
         pinchGestures: pinchGestures ?? this.pinchGestures,
+        autoFullscreen: autoFullscreen ?? this.autoFullscreen,
         dataSaver: dataSaver ?? this.dataSaver,
         audioQuality: audioQuality ?? this.audioQuality,
         resizeMode: resizeMode ?? this.resizeMode,
@@ -1025,6 +1035,7 @@ class OrinSettings {
         'doubleTapSeek': doubleTapSeek,
         'holdToSpeedUp': holdToSpeedUp,
         'pinchGestures': pinchGestures,
+        'autoFullscreen': autoFullscreen,
         'dataSaver': dataSaver,
         'audioQuality': audioQuality,
         'resizeMode': resizeMode,
@@ -1077,6 +1088,7 @@ class OrinSettings {
         doubleTapSeek: j['doubleTapSeek'] as bool? ?? true,
         holdToSpeedUp: j['holdToSpeedUp'] as bool? ?? true,
         pinchGestures: j['pinchGestures'] as bool? ?? true,
+        autoFullscreen: j['autoFullscreen'] as bool? ?? false,
         dataSaver: j['dataSaver'] as bool? ?? false,
         audioQuality: j['audioQuality'] as String? ?? 'normal',
         resizeMode: j['resizeMode'] as String? ?? 'fit',
