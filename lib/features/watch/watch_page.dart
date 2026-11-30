@@ -25,6 +25,7 @@ import 'playback_cluster.dart';
 import 'player_chrome_button.dart';
 import 'scrub_bar.dart';
 import 'player_gestures.dart';
+import 'player_insets.dart';
 import 'player_menu.dart';
 import 'player_status_overlays.dart';
 import 'player_shortcuts.dart';
@@ -2212,199 +2213,206 @@ class _PlayerSurface extends StatelessWidget {
                                 stops: [0, .45, 1],
                               ),
                             ),
-                            child: Column(
-                              children: [
-                                // Top row: the way out on the left, the three
-                                // things a phone player puts top-right —
-                                // captions, settings, cast.
-                                Row(
-                                  children: [
-                                    const SizedBox(width: OrinSpace.x2),
-                                    PlayerChromeButton(
-                                      icon: OrinIcons.back,
-                                      onTap: () =>
-                                          Navigator.of(context).maybePop(),
-                                    ),
-                                    const Spacer(),
-                                    PlayerChromeButton(
-                                      icon: OrinIcons.captions,
-                                      size: 19,
-                                      tooltip: 'Subtitles',
-                                      active: engine.caption != null,
-                                      onTap: onCaptions,
-                                    ),
-                                    PlayerChromeButton(
-                                      icon: OrinIcons.settings,
-                                      size: 19,
-                                      tooltip: 'Settings',
-                                      enabled: onSettings != null,
-                                      onTap: onSettings ?? () {},
-                                    ),
-                                    PlayerChromeButton(
-                                      icon: OrinIcons.cast,
-                                      size: 18,
-                                      tooltip: 'Cast',
-                                      color: OrinColor.ink2,
-                                      enabled: onCast != null,
-                                      onTap: onCast ?? () {},
-                                    ),
-                                    const SizedBox(width: OrinSpace.x3),
-                                  ],
-                                ),
-                                const Spacer(),
-                                // The cluster every phone player puts in the
-                                // middle of the picture.
-                                PlaybackCluster(
-                                  playing: engine.isPlaying,
-                                  onPlayPause: engine.toggle,
-                                  onPrevious: onPrevious,
-                                  onNext: onNext,
-                                ),
-                                const Spacer(),
-                                PlayerScrubBar(
-                                  position: engine.position,
-                                  duration: duration,
-                                  segments: segments,
-                                  chapters: chapters,
-                                  clock: clock,
-                                  onSeek: engine.seek,
-                                  sleepRemaining: engine.sleepRemaining,
-                                  isLive: isLive,
-                                  onGoLive: engine.seekToLive,
-                                  bufferedTo: engine.bufferedTo,
-                                ),
-                                const SizedBox(height: 2),
-                                // One control bar along the bottom, the way a desktop
-                                // player arranges things. This used to be a
-                                // centre-of-the-picture play cluster plus a strip of
-                                // ten 18 px icons: the buttons sat on top of the video,
-                                // nothing said what it did, and on a 24-inch screen
-                                // every target was the size of a full stop.
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    OrinSpace.x1,
-                                    0,
-                                    OrinSpace.x2,
-                                    OrinSpace.x1,
+                            child: PlayerChromeInsets(
+                              fullscreen: fullscreen,
+                              child: Column(
+                                children: [
+                                  // Top row: the way out on the left, the three
+                                  // things a phone player puts top-right —
+                                  // captions, settings, cast.
+                                  Row(
+                                    children: [
+                                      const SizedBox(width: OrinSpace.x2),
+                                      PlayerChromeButton(
+                                        icon: OrinIcons.back,
+                                        onTap: () =>
+                                            Navigator.of(context).maybePop(),
+                                      ),
+                                      const Spacer(),
+                                      PlayerChromeButton(
+                                        icon: OrinIcons.captions,
+                                        size: 19,
+                                        tooltip: 'Subtitles',
+                                        active: engine.caption != null,
+                                        onTap: onCaptions,
+                                      ),
+                                      PlayerChromeButton(
+                                        icon: OrinIcons.settings,
+                                        size: 19,
+                                        tooltip: 'Settings',
+                                        enabled: onSettings != null,
+                                        onTap: onSettings ?? () {},
+                                      ),
+                                      PlayerChromeButton(
+                                        icon: OrinIcons.cast,
+                                        size: 18,
+                                        tooltip: 'Cast',
+                                        color: OrinColor.ink2,
+                                        enabled: onCast != null,
+                                        onTap: onCast ?? () {},
+                                      ),
+                                      const SizedBox(width: OrinSpace.x3),
+                                    ],
                                   ),
-                                  // A phone player is 360 dp wide and eight
-                                  // controls plus a volume slider do not fit in
-                                  // it. The bar keeps the essentials at every width
-                                  // and adds the rest as room appears.
-                                  child: LayoutBuilder(
-                                    builder: (context, bar) {
-                                      final hasVolume = bar.maxWidth >= 560;
-                                      final hasExtras = bar.maxWidth >= 420;
-                                      return Row(
-                                        children: [
-                                          PlayerChromeButton(
-                                            icon: engine.isPlaying
-                                                ? OrinIcons.pause
-                                                : OrinIcons.play,
-                                            size: 24,
-                                            glass: true,
-                                            tooltip: engine.isPlaying
-                                                ? 'Pause'
-                                                : 'Play',
-                                            onTap: engine.toggle,
-                                          ),
-                                          const SizedBox(width: 2),
-                                          PlayerChromeButton(
-                                            icon: OrinIcons.rew10,
-                                            size: 20,
-                                            tooltip: 'Back $seekStepSeconds s',
-                                            onTap: () => engine.seek(
-                                              engine.position -
-                                                  Duration(
-                                                    seconds: seekStepSeconds,
-                                                  ),
+                                  const Spacer(),
+                                  // The cluster every phone player puts in the
+                                  // middle of the picture.
+                                  PlaybackCluster(
+                                    playing: engine.isPlaying,
+                                    onPlayPause: engine.toggle,
+                                    onPrevious: onPrevious,
+                                    onNext: onNext,
+                                  ),
+                                  const Spacer(),
+                                  PlayerScrubBar(
+                                    position: engine.position,
+                                    duration: duration,
+                                    segments: segments,
+                                    chapters: chapters,
+                                    clock: clock,
+                                    onSeek: engine.seek,
+                                    sleepRemaining: engine.sleepRemaining,
+                                    isLive: isLive,
+                                    onGoLive: engine.seekToLive,
+                                    bufferedTo: engine.bufferedTo,
+                                  ),
+                                  const SizedBox(height: 2),
+                                  // One control bar along the bottom, the way a desktop
+                                  // player arranges things. This used to be a
+                                  // centre-of-the-picture play cluster plus a strip of
+                                  // ten 18 px icons: the buttons sat on top of the video,
+                                  // nothing said what it did, and on a 24-inch screen
+                                  // every target was the size of a full stop.
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      OrinSpace.x1,
+                                      0,
+                                      OrinSpace.x2,
+                                      OrinSpace.x1,
+                                    ),
+                                    // A phone player is 360 dp wide and eight
+                                    // controls plus a volume slider do not fit in
+                                    // it. The bar keeps the essentials at every width
+                                    // and adds the rest as room appears.
+                                    child: LayoutBuilder(
+                                      builder: (context, bar) {
+                                        final hasVolume = bar.maxWidth >= 560;
+                                        final hasExtras = bar.maxWidth >= 420;
+                                        return Row(
+                                          children: [
+                                            PlayerChromeButton(
+                                              icon: engine.isPlaying
+                                                  ? OrinIcons.pause
+                                                  : OrinIcons.play,
+                                              size: 24,
+                                              glass: true,
+                                              tooltip: engine.isPlaying
+                                                  ? 'Pause'
+                                                  : 'Play',
+                                              onTap: engine.toggle,
                                             ),
-                                          ),
-                                          PlayerChromeButton(
-                                            icon: OrinIcons.fwd10,
-                                            size: 20,
-                                            tooltip:
-                                                'Forward $seekStepSeconds s',
-                                            onTap: () => engine.seek(
-                                              engine.position +
-                                                  Duration(
-                                                    seconds: seekStepSeconds,
-                                                  ),
+                                            const SizedBox(width: 2),
+                                            PlayerChromeButton(
+                                              icon: OrinIcons.rew10,
+                                              size: 20,
+                                              tooltip:
+                                                  'Back $seekStepSeconds s',
+                                              onTap: () => engine.seek(
+                                                engine.position -
+                                                    Duration(
+                                                      seconds: seekStepSeconds,
+                                                    ),
+                                              ),
                                             ),
-                                          ),
-                                          if (hasVolume) ...[
-                                            const SizedBox(width: OrinSpace.x2),
-                                            _VolumeControl(
-                                              engine: engine,
-                                              onVolume: onVolume,
+                                            PlayerChromeButton(
+                                              icon: OrinIcons.fwd10,
+                                              size: 20,
+                                              tooltip:
+                                                  'Forward $seekStepSeconds s',
+                                              onTap: () => engine.seek(
+                                                engine.position +
+                                                    Duration(
+                                                      seconds: seekStepSeconds,
+                                                    ),
+                                              ),
                                             ),
+                                            if (hasVolume) ...[
+                                              const SizedBox(
+                                                width: OrinSpace.x2,
+                                              ),
+                                              _VolumeControl(
+                                                engine: engine,
+                                                onVolume: onVolume,
+                                              ),
+                                            ],
+                                            const Spacer(),
+                                            PlayerChromeButton(
+                                              icon: OrinIcons.captions,
+                                              size: 19,
+                                              tooltip: 'Subtitles',
+                                              active: engine.caption != null,
+                                              onTap: onCaptions,
+                                            ),
+                                            if (hasExtras)
+                                              PlayerChromeButton(
+                                                icon: OrinIcons.speed,
+                                                size: 19,
+                                                tooltip: 'Playback speed',
+                                                active: engine.speed != 1,
+                                                onTap: onSpeed,
+                                              ),
+                                            if (hasExtras &&
+                                                chapters.isNotEmpty)
+                                              PlayerChromeButton(
+                                                icon: OrinIcons.bookmark,
+                                                size: 19,
+                                                tooltip: 'Chapters',
+                                                onTap: onChapters,
+                                              ),
+                                            if (hasVolume)
+                                              PlayerChromeButton(
+                                                icon: OrinIcons.repeat,
+                                                size: 19,
+                                                tooltip: 'Loop',
+                                                active:
+                                                    repeatMode != LoopMode.off,
+                                                onTap: onRepeat,
+                                              ),
+                                            if (hasVolume)
+                                              PlayerChromeButton(
+                                                icon: OrinIcons.sleep,
+                                                size: 19,
+                                                tooltip: 'Sleep timer',
+                                                active: engine.sleepRemaining !=
+                                                    null,
+                                                onTap: onSleep,
+                                              ),
+                                            if (hasVolume)
+                                              PlayerChromeButton(
+                                                icon: OrinIcons.pip,
+                                                size: 19,
+                                                tooltip: 'Mini player',
+                                                onTap: onMinimise,
+                                              ),
+                                            PlayerChromeButton(
+                                              icon: fullscreen
+                                                  ? OrinIcons.back
+                                                  : OrinIcons.fullscreen,
+                                              size: 19,
+                                              tooltip: fullscreen
+                                                  ? 'Leave fullscreen'
+                                                  : 'Fullscreen',
+                                              onTap: onToggleFullscreen,
+                                            ),
+                                            const SizedBox(width: OrinSpace.x1),
                                           ],
-                                          const Spacer(),
-                                          PlayerChromeButton(
-                                            icon: OrinIcons.captions,
-                                            size: 19,
-                                            tooltip: 'Subtitles',
-                                            active: engine.caption != null,
-                                            onTap: onCaptions,
-                                          ),
-                                          if (hasExtras)
-                                            PlayerChromeButton(
-                                              icon: OrinIcons.speed,
-                                              size: 19,
-                                              tooltip: 'Playback speed',
-                                              active: engine.speed != 1,
-                                              onTap: onSpeed,
-                                            ),
-                                          if (hasExtras && chapters.isNotEmpty)
-                                            PlayerChromeButton(
-                                              icon: OrinIcons.bookmark,
-                                              size: 19,
-                                              tooltip: 'Chapters',
-                                              onTap: onChapters,
-                                            ),
-                                          if (hasVolume)
-                                            PlayerChromeButton(
-                                              icon: OrinIcons.repeat,
-                                              size: 19,
-                                              tooltip: 'Loop',
-                                              active:
-                                                  repeatMode != LoopMode.off,
-                                              onTap: onRepeat,
-                                            ),
-                                          if (hasVolume)
-                                            PlayerChromeButton(
-                                              icon: OrinIcons.sleep,
-                                              size: 19,
-                                              tooltip: 'Sleep timer',
-                                              active:
-                                                  engine.sleepRemaining != null,
-                                              onTap: onSleep,
-                                            ),
-                                          if (hasVolume)
-                                            PlayerChromeButton(
-                                              icon: OrinIcons.pip,
-                                              size: 19,
-                                              tooltip: 'Mini player',
-                                              onTap: onMinimise,
-                                            ),
-                                          PlayerChromeButton(
-                                            icon: fullscreen
-                                                ? OrinIcons.back
-                                                : OrinIcons.fullscreen,
-                                            size: 19,
-                                            tooltip: fullscreen
-                                                ? 'Leave fullscreen'
-                                                : 'Fullscreen',
-                                            onTap: onToggleFullscreen,
-                                          ),
-                                          const SizedBox(width: OrinSpace.x1),
-                                        ],
-                                      );
-                                    },
+                                        );
+                                      },
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: OrinSpace.x1),
-                              ],
+                                  const SizedBox(height: OrinSpace.x1),
+                                ],
+                              ),
                             ),
                           ),
                         ),
