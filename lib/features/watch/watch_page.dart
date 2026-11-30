@@ -235,6 +235,12 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
       _segments = segments;
       _saved = Session.library.isSaved(info.videoId);
 
+      // Asked once per open, and only when the limit could change the answer:
+      // the probe is cheap (cached 20 s) but a channel round-trip before the
+      // first frame is not free.
+      final metered =
+          settings.mobileDataLimit ? await Session.net.isMetered() : false;
+
       final saved = Session.library.history
           .where((h) => h.videoId == widget.videoId)
           .firstOrNull;
@@ -255,11 +261,11 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
         effectiveQualityHeight(
           maxVideoHeight: settings.maxVideoHeight,
           dataSaver: settings.dataSaver,
-          // No connectivity source in this tree yet: `network_status.dart` is
-          // one of the modules that never came back. Until it does, the app
-          // assumes it is not metered, which is the safe direction — the limit
-          // never silently downgrades a Wi-Fi stream.
-          onMobileData: false,
+          // The Android bridge already answers this for downloads
+          // (`NetworkGuard` over `dev.orin.orintube/network`); the ceiling asks
+          // the same question through the same cache. Desktops report
+          // unmetered, which is what they are.
+          onMobileData: metered && settings.mobileDataLimit,
           mobileDataLimit: settings.mobileDataLimit,
         ),
         codec: settings.codecPreference,
