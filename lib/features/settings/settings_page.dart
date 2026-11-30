@@ -275,6 +275,16 @@ class _SettingsPageState extends State<SettingsPage> {
                         },
                       ),
                       _toggle(
+                        'Fullscreen when the phone turns',
+                        'Turning the phone sideways goes fullscreen and turning '
+                            'it back leaves, without touching the picture. Off by '
+                            'default: plenty of people hold a phone sideways to '
+                            'read a feed, and nobody wants the player to grab the '
+                            'screen because they rolled over in bed.',
+                        _s.autoFullscreen,
+                        (v) => _update(_s.copyWith(autoFullscreen: v)),
+                      ),
+                      _toggle(
                         'Pinch on the picture',
                         'Two fingers on the player: pinch out to go fullscreen, '
                             'pinch in to drop to the mini player. Off by default '
