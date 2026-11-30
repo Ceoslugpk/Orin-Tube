@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:lt_core/lt_core.dart' as core;
 
 import 'captions.dart';
+import 'network_guard.dart';
 import 'network_status.dart';
 import 'player_engine.dart';
 import 'session.dart';
@@ -52,12 +53,11 @@ Future<core.StreamInfo?> launchInEngine(
     // The same network-aware cap the watch page applies. Without it a retry on a
     // link that has been slow all session came back at 1080p and re-failed on
     // the same slow link, which reads as "the card cannot play anything".
-    capForNetwork(
-      effectiveMaxHeight(
-        setting: settings.maxVideoHeight,
-        dataSaver: settings.dataSaver,
-      ),
+    resolveMaxHeight(
+      setting: settings.maxVideoHeight,
+      dataSaver: settings.dataSaver,
       slow: NetworkStatus.instance.slow,
+      metered: await NetworkGuard.shared.isMetered(),
     ),
     codec: settings.codecPreference,
   );
