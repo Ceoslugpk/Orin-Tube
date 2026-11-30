@@ -18,6 +18,17 @@ import '../../design/tokens.dart';
 import '../channel/channel_page.dart';
 import '../watch/watch_page.dart';
 
+/// Which section the Library should show, for the rail's own History, Downloads
+/// and Saved rows.
+///
+/// A value notifier rather than a constructor argument: the Library is a tab in
+/// an IndexedStack, mounted once and kept alive, so there is no constructor call
+/// to pass a section to on the second visit.
+final ValueNotifier<int?> librarySectionRequest = ValueNotifier<int?>(null);
+
+/// The section that is actually on screen, so the rail can tick the right row.
+final ValueNotifier<int?> librarySectionShown = ValueNotifier<int?>(null);
+
 /// Library: everything that lives on this device — subscriptions, history and
 /// offline downloads. No account, no sync server, no cloud.
 class LibraryPage extends StatefulWidget {
@@ -36,12 +47,26 @@ class _LibraryPageState extends State<LibraryPage> {
     super.initState();
     Session.library.addListener(_refresh);
     Session.queue.addListener(_refresh);
+    librarySectionRequest.addListener(_applySectionRequest);
+    librarySectionShown.value = _tab;
+  }
+
+  /// A row outside the page asked for a section. Take it, clear the request, and
+  /// publish what is now on screen.
+  void _applySectionRequest() {
+    final wanted = librarySectionRequest.value;
+    if (wanted == null) return;
+    librarySectionRequest.value = null;
+    if (!mounted) return;
+    setState(() => _tab = wanted);
+    librarySectionShown.value = wanted;
   }
 
   @override
   void dispose() {
     Session.library.removeListener(_refresh);
     Session.queue.removeListener(_refresh);
+    librarySectionRequest.removeListener(_applySectionRequest);
     super.dispose();
   }
 
