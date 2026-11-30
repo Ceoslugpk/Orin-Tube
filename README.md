@@ -5,10 +5,26 @@ branch carries only the zips, so `main` stays source-only.
 
 | Round | Version | File | What it is |
 |---|---|---|---|
-| 30 | `0.1.0+30` | `orin-tube-round30.zip` | full source, 645 files, 17 MB — **the player fix** |
+| 31 | `0.1.0+31` | `orin-tube-round31.zip` | full source, 649 files — **the desktop sidebar restored** |
+| 31 | `0.1.0-31` | `orin-tube-0.1.0-31.x86_64.rpm` | Fedora/RHEL/openSUSE x86_64, 14 MB |
+| 30 | `0.1.0+30` | `orin-tube-round30.zip` | the player fix (superseded by 31) |
 | 30 | `0.1.0-30` | `orin-tube-0.1.0-30.x86_64.rpm` | Fedora/RHEL/openSUSE x86_64, 14 MB |
 | 29 | `0.1.0+29` | `orin-tube-round29.zip` | the build fix (superseded by 30) |
 | 29 | `0.1.0-29` | `orin-tube-0.1.0-29.x86_64.rpm` | superseded by 30 |
+
+**Install 31.** It has the player fix *and* the round-25 desktop sidebar.
+
+## Round 31 — the desktop sidebar is back
+
+Round 26 folded Subscriptions, History, Saved and Downloads into the Library tab
+and cut the rail to four bare words centred in a 900 px column, no hints and no
+brand. It is a panel that fills its column again: wordmark at the top, ten rows
+each with a hint under the label, dividers, and Collapse to a 74 px icon rail.
+`round25-sidebar-reference.png` is the round-25 screenshot it was rebuilt from.
+
+**R25's source is not recoverable** — the repository history begins at the
+round-26/27 root commit, and the four-item rail is already in the round-27 zip.
+The rebuild is from the screenshots, on top of the current code.
 
 **Install 30, not 29.** 29 compiles but its player puts "Cannot play this video"
 over every video on a phone.
