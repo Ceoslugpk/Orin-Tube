@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 import 'app/orin_app.dart';
 import 'app/window_chrome.dart';
 import 'data/diagnostics.dart';
+import 'features/home/feed_preview_host.dart' show wireFeedPreviews;
 import 'data/frame_stats.dart';
 import 'data/orin_links.dart';
 import 'data/session.dart';
@@ -36,6 +37,10 @@ Future<void> main(List<String> args) async {
   }
 
   await Session.boot(dataOverride: dataDir);
+
+  // Feed previews borrow the real API and the real player, but only when the
+  // setting is on — wiring the hooks costs nothing until a card is pointed at.
+  wireFeedPreviews();
 
   // Desktop only, and non-fatal: a window manager that refuses loses its custom
   // title bar, not the app.
