@@ -600,6 +600,10 @@ class OrinSettings {
     this.repeatMode = 'off',
     this.themeMode = 'dark',
     this.accent = 'mono',
+    this.stableVolume = true,
+    this.ambientMode = false,
+    this.playbackInFeeds = false,
+    this.mobileDataLimit = true,
   });
 
   final int maxVideoHeight;
@@ -709,6 +713,26 @@ class OrinSettings {
   /// One of the eight accent ids — see [OrinAccent].
   final String accent;
 
+  /// Even out loud and quiet passages, the way every phone player does: a
+  /// whisper should not need the volume at full and an explosion should not
+  /// need it at two. On by default — it is what people expect — and off for
+  /// anyone listening for the mix itself.
+  final bool stableVolume;
+
+  /// Tint the space around the picture with the video's colours while it plays
+  /// in a window with room to spare. Off by default: it is decoration, and
+  /// decoration that costs frames on a slow phone should be opt-in.
+  final bool ambientMode;
+
+  /// Play a muted preview of the hovered or focused card in the feeds. Off by
+  /// default, because it downloads video nobody asked for.
+  final bool playbackInFeeds;
+
+  /// Cap quality when the connection is metered — see `data/quality_menu.dart`.
+  /// On by default: the alternative is a surprise bill, and the person who
+  /// wants full quality on mobile data can say so.
+  final bool mobileDataLimit;
+
   OrinSettings copyWith({
     int? maxVideoHeight,
     String? downloadDir,
@@ -743,6 +767,10 @@ class OrinSettings {
     String? repeatMode,
     String? themeMode,
     String? accent,
+    bool? stableVolume,
+    bool? ambientMode,
+    bool? playbackInFeeds,
+    bool? mobileDataLimit,
   }) =>
       OrinSettings(
         maxVideoHeight: maxVideoHeight ?? this.maxVideoHeight,
@@ -779,6 +807,10 @@ class OrinSettings {
         repeatMode: repeatMode ?? this.repeatMode,
         themeMode: themeMode ?? this.themeMode,
         accent: accent ?? this.accent,
+        stableVolume: stableVolume ?? this.stableVolume,
+        ambientMode: ambientMode ?? this.ambientMode,
+        playbackInFeeds: playbackInFeeds ?? this.playbackInFeeds,
+        mobileDataLimit: mobileDataLimit ?? this.mobileDataLimit,
       );
 
   Map<String, dynamic> toJson() => {
@@ -815,6 +847,10 @@ class OrinSettings {
         'repeatMode': repeatMode,
         'themeMode': themeMode,
         'accent': accent,
+        'stableVolume': stableVolume,
+        'ambientMode': ambientMode,
+        'playbackInFeeds': playbackInFeeds,
+        'mobileDataLimit': mobileDataLimit,
       };
 
   static OrinSettings fromJson(Map<String, dynamic> j) => OrinSettings(
@@ -854,6 +890,10 @@ class OrinSettings {
         repeatMode: j['repeatMode'] as String? ?? 'off',
         themeMode: j['themeMode'] as String? ?? 'dark',
         accent: j['accent'] as String? ?? 'aurora',
+        stableVolume: j['stableVolume'] as bool? ?? true,
+        ambientMode: j['ambientMode'] as bool? ?? false,
+        playbackInFeeds: j['playbackInFeeds'] as bool? ?? false,
+        mobileDataLimit: j['mobileDataLimit'] as bool? ?? true,
       );
 }
 
