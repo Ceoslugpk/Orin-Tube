@@ -26,11 +26,22 @@ anything visual needs Xvfb (`tool/measure-interaction.sh` starts its own).
 
 ```bash
 flutter analyze lib                       # must print "No issues found!"
+tool/check_kotlin.sh /tmp/sdk/android-36/android.jar   # Kotlin, with a real android.jar
+python3 tool/check_android_res.py         # every @type/name and R.type.name resolves
 flutter test                              # whole suite, currently green
 CMAKE_BUILD_PARALLEL_LEVEL=2 flutter build linux --release
 bash tool/measure-interaction.sh          # release binary, X11 clicks, timings
 bash tool/smoke-linux.sh                  # 9/9 scripted UI checks on the real binary
 ```
+
+`tool/check_kotlin.sh` is not optional when `android/app/src/main/kotlin` changes.
+It compiles the five Kotlin files with the real `kotlinc` against a real
+`android.jar`, and it is the only check in this repo that can catch a made-up
+platform symbol. `0.1.0+27` failed to build because of exactly that:
+`Notification.Action.SEMANTIC_ACTION_PLAY` was written from memory, does not exist
+at any API level, and nothing in the Dart loop could see it. If the jar is
+missing the script exits 2 — read that as a failure, not as a skip. Every
+`android.*` name goes through `javap` before it goes in.
 
 Never report a UI change as done from `flutter test` alone: widget tests cannot
 see paint. Any performance claim must come from the **release** binary under Xvfb,
