@@ -1,0 +1,22 @@
+Package: orin-tube
+Version: 0.1.0-10
+Section: video
+Priority: optional
+Architecture: amd64
+Maintainer: Orin Tube <noreply@orin.dev>
+Installed-Size: 29000
+Depends: libgtk-3-0t64 | libgtk-3-0, libmpv2 | libmpv1, libepoxy0, libglib2.0-0t64 | libglib2.0-0
+Recommends: fonts-inter
+Homepage: https://github.com/orin-tube/orin-tube
+Description: Private, libre YouTube client — no account, no tracking
+ Orin Tube plays YouTube without an account, without ads, and without
+ the tracking that comes with the web player. Search, subscriptions,
+ history, playlists and downloads are stored on this device only; there
+ is no login, no server of ours in the middle, and no telemetry.
+ .
+ It ships as a prebuilt Flutter bundle: the binary, lib/ and
+ data/flutter_assets/ must stay together under /usr/lib/orin-tube.
+ .
+ The dependency names use the t64 alternatives because Debian 13 and
+ Ubuntu 24.04 renamed the GTK and GLib binary packages; both spellings
+ are accepted so one file installs on either.

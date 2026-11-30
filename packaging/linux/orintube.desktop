@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Orin Tube
+Comment=Private, libre video
+Exec=orintube %U
+Icon=dev.orin.orintube
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;Player;Network;
+MimeType=x-scheme-handler/orintube;x-scheme-handler/youtube;application/x-youtube-link;
+X-Orin-Note=Orin Tube opens youtube.com, youtu.be and orintube:// links. Registering the https handler is left to the user: it would claim every link in the browser.

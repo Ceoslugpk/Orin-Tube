@@ -1,0 +1,69 @@
+# Flatpak manifest — source only. Building this needs flatpak-builder, the
+# org.freedesktop.Platform/Sdk runtimes and network access to the Flutter SDK;
+# none of that exists in the sandbox this was written in, so the manifest is
+# verified by inspection, not by a build.
+#
+#   flatpak install flathub org.freedesktop.Sdk//24.08 org.freedesktop.Platform//24.08
+#   flatpak-builder --user --install --force-clean build packaging/flatpak/dev.orin.orintube.yml
+id: dev.orin.orintube
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: orintube
+
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  # libmpv needs DRM for hardware decode; without it 4K falls back to software.
+  - --device=dri
+  - --filesystem=xdg-download
+  - --talk-name=org.freedesktop.portal.Desktop
+  - --talk-name=org.freedesktop.Notifications
+
+modules:
+  # The Flutter SDK as a build-time module: it is a tarball, not a package, and
+  # pinning it here is what makes the build reproducible.
+  - name: flutter
+    buildsystem: simple
+    build-commands:
+      - tar -xf flutter_linux_3.50.1-stable.tar.xz -C /app/extra
+      - ln -s /app/extra/flutter/bin/flutter /app/bin/flutter
+    sources:
+      - type: file
+        url: https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.1-stable.tar.xz
+        # Fill in from `sha256sum` of the tarball you actually downloaded.
+        sha256: 0000000000000000000000000000000000000000000000000000000000000000
+        dest-filename: flutter_linux_3.50.1-stable.tar.xz
+
+  - name: orintube
+    buildsystem: simple
+    build-commands:
+      - export PATH=/app/extra/flutter/bin:$PATH
+      - flutter config --no-analytics
+      - flutter pub get
+      - flutter build linux --release --build-name=$FLATPAK_BUILD_VERSION
+      - install -d /app/bin /app/share/applications /app/share/metainfo
+      - install -d /app/share/icons/hicolor/512x512/apps
+      - cp -r build/linux/*/release/bundle/* /app/bin/
+      - install -Dm644 packaging/flatpak/dev.orin.orintube.desktop /app/share/applications/dev.orin.orintube.desktop
+      - install -Dm644 packaging/flatpak/dev.orin.orintube.metainfo.xml /app/share/metainfo/dev.orin.orintube.metainfo.xml
+      - install -Dm644 packaging/flatpak/dev.orin.orintube.svg /app/share/icons/hicolor/scalable/apps/dev.orin.orintube.svg
+    sources:
+      - type: dir
+        path: ../..
+      - type: file
+        path: dev.orin.orintube.desktop
+      - type: file
+        path: dev.orin.orintube.metainfo.xml
+      - type: file
+        path: dev.orin.orintube.svg
+
+  # libmpv and the codecs it needs. media_kit_libs_linux bundles a libmpv, but a
+  # Flatpak must not ship its own copy of system libraries the runtime provides.
+  - name: libmpv
+    buildsystem: simple
+    build-commands:
+      - echo "Provided by org.freedesktop.Platform. See MEDIA_KIT_LIBS_LINUX=system."

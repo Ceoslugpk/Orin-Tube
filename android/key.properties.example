@@ -1,0 +1,11 @@
+# Copy to android/key.properties (git-ignored) and fill in.
+#
+#   keytool -genkey -v -keystore ~/orin-release.jks -keyalg RSA \
+#           -keysize 4096 -validity 10000 -alias orin
+#
+# Without this file the release build is debug-signed: fine for `flutter run
+# --release`, never for distribution.
+storeFile=/absolute/path/to/orin-release.jks
+storePassword=changeit
+keyAlias=orin
+keyPassword=changeit

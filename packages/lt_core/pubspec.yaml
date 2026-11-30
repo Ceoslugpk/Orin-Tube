@@ -1,0 +1,7 @@
+name: lt_core
+description: Orin Tube content engine — Innertube client, parsers, SponsorBlock/DeArrow/RYD, downloads. Pure Dart, no Flutter, no external packages.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"

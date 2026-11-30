@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.orin.orintube</id>
+  <name>Orin Tube</name>
+  <summary>Private, libre video — no account, no tracking</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <description>
+    <p>
+      Orin Tube watches YouTube without a Google account, without ads and
+      without sending your behaviour anywhere. It reads YouTube the way any
+      other client does — from the same public Innertube surfaces — and keeps
+      subscriptions, history and downloads in one local JSON file you can
+      export, edit and restore.
+    </p>
+    <p>Features:</p>
+    <ul>
+      <li>Subscriptions with groups, and a feed merged by real timestamps</li>
+      <li>SponsorBlock skipping, DeArrow titles, Return YouTube Dislike counts</li>
+      <li>Shorts, live streams with a go-live control, chapters, comments</li>
+      <li>A real download queue with resume, and an offline player</li>
+      <li>Custom window chrome on Linux, Windows and macOS</li>
+    </ul>
+    <p>
+      Not affiliated with YouTube or Google. No accounts, no sync server, no
+      telemetry.
+    </p>
+  </description>
+  <launchable type="desktop-id">dev.orin.orintube.desktop</launchable>
+  <url type="homepage">https://github.com/orin-tube/orintube</url>
+  <url type="bugtracker">https://github.com/orin-tube/orintube/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Home</caption>
+      <image>https://raw.githubusercontent.com/orin-tube/orintube/main/packaging/screenshots/home.png</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.1.0" date="2026-11-28">
+      <description><p>First complete build: LibreTube parity, Shorts, feed filters, desktop chrome.</p></description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1">
+    <content_attribute id="violence-cartoon">mild</content_attribute>
+    <content_attribute id="social-info">mild</content_attribute>
+  </content_rating>
+  <categories>
+    <category>AudioVideo</category>
+  </categories>
+  <keywords>
+    <keyword>video</keyword>
+    <keyword>youtube</keyword>
+    <keyword>player</keyword>
+  </keywords>
+</component>

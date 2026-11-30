@@ -1,0 +1,6 @@
+First complete build.
+* Shorts: a vertical feed built from YouTube's own recommended sequence
+* Live streams: a LIVE badge and a go-live control
+* Feed filters: hide watched, Shorts or live anywhere
+* Subscription import: YouTube CSV, NewPipe JSON, Orin backup
+* Search history, repeat mode
