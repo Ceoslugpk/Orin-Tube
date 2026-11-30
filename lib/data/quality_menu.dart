@@ -51,22 +51,22 @@ String qualityIdFor({required int maxVideoHeight, required bool dataSaver}) {
 
 /// A label for any quality id, including the ones the menu builds on the fly.
 String qualityLabel(String id) => switch (id) {
-  qualityAuto => 'Auto',
-  qualityHigher => 'Higher picture quality',
-  qualitySaver => 'Data saver',
-  _ when id.startsWith('h') => '${id.substring(1)}p',
-  _ => 'Auto',
-};
+      qualityAuto => 'Auto',
+      qualityHigher => 'Higher picture quality',
+      qualitySaver => 'Data saver',
+      _ when id.startsWith('h') => '${id.substring(1)}p',
+      _ => 'Auto',
+    };
 
 /// A one-line explanation for the row, because "Higher" without a cost is a
 /// trap: it is the setting that spends data.
 String qualityDetail(String id) => switch (id) {
-  qualityAuto => 'Up to ${autoQualityHeight}p',
-  qualityHigher => 'Best available — uses the most data',
-  qualitySaver => 'Up to ${dataSaverHeightCap}p',
-  _ when id.startsWith('h') => 'Up to ${id.substring(1)}p',
-  _ => 'Up to ${autoQualityHeight}p',
-};
+      qualityAuto => 'Up to ${autoQualityHeight}p',
+      qualityHigher => 'Best available — uses the most data',
+      qualitySaver => 'Up to ${dataSaverHeightCap}p',
+      _ when id.startsWith('h') => 'Up to ${id.substring(1)}p',
+      _ => 'Up to ${autoQualityHeight}p',
+    };
 
 /// What the settings should become when [id] is picked.
 ///
@@ -100,7 +100,9 @@ int effectiveQualityHeight({
     // asked for.
     return 0;
   }
-  if (onMobileData && mobileDataLimit && maxVideoHeight > meteredQualityHeight) {
+  if (onMobileData &&
+      mobileDataLimit &&
+      maxVideoHeight > meteredQualityHeight) {
     return meteredQualityHeight;
   }
   return maxVideoHeight;
@@ -112,4 +114,44 @@ bool isExplicitHeight(String id) {
   if (!id.startsWith('h')) return false;
   final height = int.tryParse(id.substring(1));
   return height != null && qualityHeights.contains(height);
+}
+
+/// A readable name for an audio track: what the video calls it, or its
+/// language, or its quality — whichever the response actually gave us.
+String audioTrackLabel(Object track) {
+  final name = _field(track, 'audioTrackName') as String?;
+  if (name != null && name.isNotEmpty) return name;
+  final quality = _field(track, 'audioQuality') as String?;
+  if (quality != null && quality.isNotEmpty) {
+    // 'AUDIO_QUALITY_MEDIUM' → 'Medium'
+    final words = quality.replaceFirst('AUDIO_QUALITY_', '').toLowerCase();
+    return words[0].toUpperCase() + words.substring(1);
+  }
+  return 'Original';
+}
+
+/// The second line for an audio track: its bitrate, or its codec.
+String? audioTrackDetail(Object track) {
+  final bitrate = _field(track, 'bitrate') as int?;
+  if (bitrate != null && bitrate > 0) {
+    return '${(bitrate / 1000).round()} kbit/s';
+  }
+  final codecs = _field(track, 'codecs') as String?;
+  return (codecs == null || codecs.isEmpty) ? null : codecs;
+}
+
+/// Reading a field by name keeps this file free of a `lt_core` import for the
+/// sake of two strings; a track that does not answer returns null.
+Object? _field(Object o, String name) {
+  try {
+    return switch (name) {
+      'audioTrackName' => (o as dynamic).audioTrackName as Object?,
+      'audioQuality' => (o as dynamic).audioQuality as Object?,
+      'bitrate' => (o as dynamic).bitrate as Object?,
+      'codecs' => (o as dynamic).codecs as Object?,
+      _ => null,
+    };
+  } catch (_) {
+    return null;
+  }
 }

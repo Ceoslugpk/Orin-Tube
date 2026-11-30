@@ -11,7 +11,7 @@ import '../../data/player_engine.dart';
 import '../../data/captions.dart';
 import '../../data/sponsor_skip.dart';
 import '../../data/player_surface.dart';
-import '../../data/stream_policy.dart';
+import '../../data/quality_menu.dart';
 import '../../data/repeat.dart';
 import '../../data/session.dart';
 import '../../data/playback_host.dart';
@@ -26,6 +26,7 @@ import 'player_chrome_button.dart';
 import 'scrub_bar.dart';
 import 'player_gestures.dart';
 import 'player_menu.dart';
+import 'player_status_overlays.dart';
 import 'player_shortcuts.dart';
 import 'player_sheets.dart';
 import 'queue_sheet.dart';
@@ -77,6 +78,14 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
 
   bool _loading = true;
   String? _error;
+
+  /// Touch lock: the picture ignores taps and gestures until it is unlocked.
+  /// Runtime only — a lock is per-video, not a preference.
+  bool _locked = false;
+
+  /// Where the next open should start, when it is not the usual resume point —
+  /// a quality change reopens the stream and must not jump to the start.
+  Duration? _pendingStart;
   bool _showChrome = true;
   bool _descriptionExpanded = false;
   bool _commentsOpen = false;
@@ -233,17 +242,25 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
           settings.rememberPositions &&
           saved != null &&
           !saved.isFinished;
-      final startAt = widget.startAt ??
+      final startAt = _pendingStart ??
+          widget.startAt ??
           (resume ? Duration(seconds: saved.positionSeconds) : Duration.zero);
+      _pendingStart = null;
 
       // Two plans: a DASH pair, or one HLS manifest when that is all YouTube
       // offered. The second exists because some sessions return no DASH URLs
       // at all, and mpv plays HLS natively.
       final video = Session.api.pickVideo(
         info,
-        effectiveMaxHeight(
-          setting: settings.maxVideoHeight,
+        effectiveQualityHeight(
+          maxVideoHeight: settings.maxVideoHeight,
           dataSaver: settings.dataSaver,
+          // No connectivity source in this tree yet: `network_status.dart` is
+          // one of the modules that never came back. Until it does, the app
+          // assumes it is not metered, which is the safe direction — the limit
+          // never silently downgrades a Wi-Fi stream.
+          onMobileData: false,
+          mobileDataLimit: settings.mobileDataLimit,
         ),
         codec: settings.codecPreference,
       );
@@ -274,6 +291,9 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
           'this response has neither a DASH pair nor an HLS manifest',
         );
       }
+      // The setting is applied to every new stream: a filter that only takes
+      // effect after someone opens the menu is a filter that looks broken.
+      unawaited(_engine.setStableVolume(settings.stableVolume));
       setState(() => _loading = false);
       _scheduleHide();
 
@@ -886,6 +906,15 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
       onCast: _sayNoCast,
       onNext: _queueNext == null ? null : _playNext,
       onPrevious: _queuePrevious == null ? null : _playPrevious,
+      buffering: _engine.isBuffering,
+      stalled: _stalledNow,
+      locked: _locked,
+      ambient: Session.library.settings.ambientMode,
+      onUnlock: () => setState(() {
+        _locked = false;
+        _showChrome = true;
+        _scheduleHide();
+      }),
       skipOffer: _engine.offeredSkip,
       onSkipOffer: () {
         final s = _engine.offeredSkip;
@@ -1420,6 +1449,117 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
 
   /// The gear: one card listing every player setting, each row opening the
   /// sheet that already exists for it. The brief's menu, in the app's grammar.
+  /// The quality sheet: three named choices a person can reason about, then the
+  /// explicit heights. Picking one reopens the stream where it was — a quality
+  /// change is a re-open, because Orin resolves one track per open rather than
+  /// switching ladders mid-play.
+  Future<void> _openQuality() async {
+    final settings = Session.library.settings;
+    final current = qualityIdFor(
+      maxVideoHeight: settings.maxVideoHeight,
+      dataSaver: settings.dataSaver,
+    );
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      barrierColor: OrinColor.scrim,
+      builder: (context) => Align(
+        alignment: Alignment.bottomCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Padding(
+            padding: const EdgeInsets.all(OrinSpace.x3),
+            child: SafeArea(
+              top: false,
+              child: PlayerMenuCard<String>(
+                title: 'Quality',
+                note: 'A ceiling, not a promise: a video that tops out lower '
+                    'plays lower.',
+                items: [
+                  for (final id in [qualityAuto, qualityHigher, qualitySaver])
+                    PlayerMenuItem<String>(
+                      label: qualityLabel(id),
+                      value: id,
+                      detail: qualityDetail(id),
+                      selected: id == current,
+                    ),
+                  for (final height in qualityHeights)
+                    PlayerMenuItem<String>(
+                      label: '${height}p',
+                      value: 'h$height',
+                      selected: current == 'h$height',
+                    ),
+                ],
+                onPick: (id) => Navigator.of(context).pop(id),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final (height, saver) = settingsForQuality(picked);
+    Session.library.updateSettings(
+      settings.copyWith(maxVideoHeight: height, dataSaver: saver),
+    );
+    _reopenAtCurrentPosition();
+    _toast('Quality: ${qualityLabel(picked)}');
+  }
+
+  /// The audio track, offered only when there is more than one to choose from.
+  Future<void> _openAudioTracks() async {
+    final tracks = _info?.audioStreams ?? const <core.StreamFormat>[];
+    if (tracks.length < 2) return;
+    final current = _engine.audioTrack;
+    final picked = await showModalBottomSheet<core.StreamFormat>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      barrierColor: OrinColor.scrim,
+      builder: (context) => Align(
+        alignment: Alignment.bottomCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Padding(
+            padding: const EdgeInsets.all(OrinSpace.x3),
+            child: SafeArea(
+              top: false,
+              child: PlayerMenuCard<core.StreamFormat>(
+                title: 'Audio track',
+                items: [
+                  for (final track in tracks)
+                    PlayerMenuItem<core.StreamFormat>(
+                      label: audioTrackLabel(track),
+                      value: track,
+                      detail: audioTrackDetail(track),
+                      selected: identical(track, current) ||
+                          (current != null && current.url == track.url),
+                    ),
+                ],
+                onPick: (track) => Navigator.of(context).pop(track),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    _pendingStart = _engine.position;
+    await _engine.switchAudio(picked);
+    _toast('Audio: ${audioTrackLabel(picked)}');
+  }
+
+  /// Reopens the current stream at the playhead — the quality sheet's commit.
+  void _reopenAtCurrentPosition() {
+    _pendingStart = _engine.position;
+    unawaited(_load());
+  }
+
+  /// Writes one setting and, when it has a live effect, applies it.
+  void _setSetting(OrinSettings next) {
+    Session.library.updateSettings(next);
+    setState(() {});
+  }
+
   Future<void> _openPlayerMenu() async {
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -1437,6 +1577,16 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
                 title: 'Playback',
                 items: [
                   PlayerMenuItem<String>(
+                    label: 'Quality',
+                    value: 'quality',
+                    detail: qualityLabel(
+                      qualityIdFor(
+                        maxVideoHeight: Session.library.settings.maxVideoHeight,
+                        dataSaver: Session.library.settings.dataSaver,
+                      ),
+                    ),
+                  ),
+                  PlayerMenuItem<String>(
                     label: 'Speed',
                     value: 'speed',
                     detail: _engine.speed == 1 ? 'Normal' : '${_engine.speed}×',
@@ -1446,6 +1596,16 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
                     value: 'captions',
                     detail: _engine.caption?.name ?? 'Off',
                   ),
+                  // Only when the video actually offers a choice: a row that
+                  // opens a sheet with one entry is a row that wastes a tap.
+                  if (_engine.audioTrackCount > 1)
+                    PlayerMenuItem<String>(
+                      label: 'Audio track',
+                      value: 'audio',
+                      detail: _engine.audioTrack == null
+                          ? null
+                          : audioTrackLabel(_engine.audioTrack!),
+                    ),
                   if (_info?.chapters.isNotEmpty ?? false)
                     const PlayerMenuItem<String>(
                       label: 'Chapters',
@@ -1466,11 +1626,27 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
                     ),
                   ),
                   PlayerMenuItem<String>(
+                    label: 'Stable volume',
+                    value: 'stable',
+                    detail:
+                        Session.library.settings.stableVolume ? 'On' : 'Off',
+                  ),
+                  PlayerMenuItem<String>(
+                    label: 'Ambient mode',
+                    value: 'ambient',
+                    detail: Session.library.settings.ambientMode ? 'On' : 'Off',
+                  ),
+                  PlayerMenuItem<String>(
                     label: 'Picture fit',
                     value: 'fit',
                     detail: Session.library.settings.resizeMode == 'zoom'
                         ? 'Fill the screen'
                         : 'Fit inside',
+                  ),
+                  const PlayerMenuItem<String>(
+                    label: 'Lock screen',
+                    value: 'lock',
+                    detail: 'Stop accidental taps',
                   ),
                   const PlayerMenuItem<String>(
                     label: 'Mini player',
@@ -1496,6 +1672,29 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
                             ? ZoomIntent.fit
                             : ZoomIntent.fill,
                       );
+                    case 'quality':
+                      unawaited(_openQuality());
+                    case 'audio':
+                      unawaited(_openAudioTracks());
+                    case 'stable':
+                      final next = !Session.library.settings.stableVolume;
+                      _setSetting(
+                        Session.library.settings.copyWith(stableVolume: next),
+                      );
+                      unawaited(_engine.setStableVolume(next));
+                      _toast(next ? 'Stable volume on' : 'Stable volume off');
+                    case 'ambient':
+                      final next = !Session.library.settings.ambientMode;
+                      _setSetting(
+                        Session.library.settings.copyWith(ambientMode: next),
+                      );
+                      _toast(next ? 'Ambient mode on' : 'Ambient mode off');
+                    case 'lock':
+                      setState(() {
+                        _locked = true;
+                        _showChrome = false;
+                      });
+                      _toast('Screen locked — tap the picture to unlock');
                     case 'mini':
                       unawaited(_minimise());
                   }
@@ -1646,6 +1845,11 @@ class _PlayerSurface extends StatelessWidget {
     this.onCast,
     this.onNext,
     this.onPrevious,
+    this.buffering = false,
+    this.stalled = false,
+    this.locked = false,
+    this.onUnlock,
+    this.ambient = false,
   });
 
   final PlayerEngine engine;
@@ -1699,6 +1903,18 @@ class _PlayerSurface extends StatelessWidget {
   final VoidCallback? onNext;
   final VoidCallback? onPrevious;
 
+  /// The player is waiting for data, or has run out of what it downloaded.
+  final bool buffering;
+  final bool stalled;
+
+  /// Touch lock: the picture ignores everything but the unlock pill.
+  final bool locked;
+  final VoidCallback? onUnlock;
+
+  /// Ambient mode: a soft halo of the brand colour around the picture, the way
+  /// a TV backlight spills onto the wall behind it.
+  final bool ambient;
+
   /// Manual SponsorBlock mode: the segment to offer, or null.
   final core.SponsorSegment? skipOffer;
   final VoidCallback? onSkipOffer;
@@ -1710,7 +1926,7 @@ class _PlayerSurface extends StatelessWidget {
         ? Duration(seconds: engine.info?.durationSeconds ?? 0)
         : engine.duration;
 
-    return PlayerGestureLayer(
+    final surface = PlayerGestureLayer(
       position: engine.position,
       duration: duration,
       volume: volume,
@@ -1874,6 +2090,22 @@ class _PlayerSurface extends StatelessWidget {
                             ],
                           ),
                         ),
+                      ),
+
+                    // The spinner the brief asks for: while the player is
+                    // waiting for data, and — worded differently — when it has
+                    // run out of what it downloaded, which is the case people
+                    // actually complain about.
+                    if (buffering || stalled)
+                      Center(child: BufferingBadge(stalled: stalled)),
+
+                    // Touch lock: the pill is the only thing left on the
+                    // picture, and the only way back.
+                    if (locked)
+                      Positioned(
+                        left: 10,
+                        top: 10,
+                        child: LockPill(onUnlock: onUnlock),
                       ),
 
                     // The manual skip button. Outside the fading chrome on purpose:
@@ -2147,6 +2379,23 @@ class _PlayerSurface extends StatelessWidget {
           );
         },
       ),
+    );
+
+    if (!ambient) return surface;
+    // Ambient mode: the halo is drawn *behind* the picture, so it never dims a
+    // frame, and it is a shadow rather than a blur of the video because a blur
+    // that has to sample every frame is how a phone loses its frame budget.
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        boxShadow: [
+          BoxShadow(
+            color: OrinColor.brand1.withValues(alpha: .22),
+            blurRadius: 48,
+            spreadRadius: 6,
+          ),
+        ],
+      ),
+      child: surface,
     );
   }
 }

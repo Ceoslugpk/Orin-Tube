@@ -8,6 +8,7 @@ abstract final class OrinIcons {
   static const String trending = '$dir/trending.svg';
   static const String subs = '$dir/subs.svg';
   static const String library = '$dir/library.svg';
+  static const String lock = '$dir/lock.svg';
   static const String download = '$dir/download.svg';
   static const String search = '$dir/search.svg';
   static const String bell = '$dir/bell.svg';
@@ -63,6 +64,7 @@ abstract final class OrinIcons {
 
   static const List<String> all = <String>[
     home,
+    lock,
     trending,
     subs,
     library,

@@ -63,6 +63,7 @@ flutter:
     - assets/icons/home.svg
     - assets/icons/info.svg
     - assets/icons/library.svg
+    - assets/icons/lock.svg
     - assets/icons/like.svg
     - assets/icons/midnight.svg
     - assets/icons/moon.svg
