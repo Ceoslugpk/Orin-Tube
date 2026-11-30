@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:lt_core/lt_core.dart' as core;
 
 import 'captions.dart';
+import 'network_status.dart';
 import 'player_engine.dart';
 import 'session.dart';
 import 'sponsor_skip.dart';
@@ -29,8 +30,11 @@ Future<core.StreamInfo?> launchInEngine(
   PlayerEngine engine,
   String videoId, {
   Duration startAt = Duration.zero,
+  bool refresh = false,
 }) async {
-  final info = await Session.api.streams(videoId);
+  // [refresh] is what a stale-link retry needs: a URL that has expired is not
+  // fixed by asking the cache for it again, only by resolving a new one.
+  final info = await Session.api.streams(videoId, refresh: refresh);
   final settings = Session.library.settings;
 
   final segments = settings.skipSponsor
@@ -45,9 +49,15 @@ Future<core.StreamInfo?> launchInEngine(
 
   final video = Session.api.pickVideo(
     info,
-    effectiveMaxHeight(
-      setting: settings.maxVideoHeight,
-      dataSaver: settings.dataSaver,
+    // The same network-aware cap the watch page applies. Without it a retry on a
+    // link that has been slow all session came back at 1080p and re-failed on
+    // the same slow link, which reads as "the card cannot play anything".
+    capForNetwork(
+      effectiveMaxHeight(
+        setting: settings.maxVideoHeight,
+        dataSaver: settings.dataSaver,
+      ),
+      slow: NetworkStatus.instance.slow,
     ),
     codec: settings.codecPreference,
   );
