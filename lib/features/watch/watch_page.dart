@@ -2385,13 +2385,15 @@ class _PlayerSurface extends StatelessWidget {
     // Ambient mode: the halo is drawn *behind* the picture, so it never dims a
     // frame, and it is a shadow rather than a blur of the video because a blur
     // that has to sample every frame is how a phone loses its frame budget.
+    // 28, not 48: DESIGN.md keeps shadows inside the element, and a halo that
+    // reaches three tiles away is a glow bleeding into the page.
     return DecoratedBox(
       decoration: BoxDecoration(
         boxShadow: [
           BoxShadow(
             color: OrinColor.brand1.withValues(alpha: .22),
-            blurRadius: 48,
-            spreadRadius: 6,
+            blurRadius: 28,
+            spreadRadius: 4,
           ),
         ],
       ),

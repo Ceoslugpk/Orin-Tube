@@ -14,6 +14,7 @@ import '../../data/models.dart';
 import '../../data/browser_cookies.dart';
 import '../../data/download_locations.dart';
 import '../../data/session.dart';
+import '../../data/playback_host.dart';
 import '../../data/app_icon.dart';
 import '../../data/feed_filters.dart';
 import '../../data/subscription_import.dart';
@@ -72,7 +73,17 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _update(OrinSettings next) {
+    final before = Session.library.settings;
     Session.library.updateSettings(next);
+    // A setting that has a live effect is applied to the running player too:
+    // toggling stable volume here and hearing nothing change until the next
+    // video would read as a switch that does not work.
+    if (before.stableVolume != next.stableVolume) {
+      final engine = PlaybackHost.instance.engine;
+      if (engine != null) {
+        unawaited(engine.setStableVolume(next.stableVolume));
+      }
+    }
     setState(() {});
   }
 
@@ -208,7 +219,8 @@ class _SettingsPageState extends State<SettingsPage> {
                           ('10', '10 seconds'),
                         ],
                         onPick: (v) => _update(
-                            _s.copyWith(autoplayCountdown: int.parse(v)),),
+                          _s.copyWith(autoplayCountdown: int.parse(v)),
+                        ),
                       ),
                       _list(
                         'Picture fit',
@@ -291,6 +303,36 @@ class _SettingsPageState extends State<SettingsPage> {
                             color: OrinColor.ink2,
                           ),
                         ),
+                      ),
+                      _toggle(
+                        'Stable volume',
+                        'Even out loud and quiet passages, so a whisper and an '
+                            'explosion sit at the same level.',
+                        _s.stableVolume,
+                        (v) => _update(_s.copyWith(stableVolume: v)),
+                      ),
+                      _toggle(
+                        'Ambient mode',
+                        'Tint the space around the player with a soft halo while '
+                            'it plays. Costs a little battery; off by default.',
+                        _s.ambientMode,
+                        (v) => _update(_s.copyWith(ambientMode: v)),
+                      ),
+                      _toggle(
+                        'Mobile data limit',
+                        'Cap quality at 480p when the connection is metered, '
+                            'whatever the ceiling above says. Never raises a '
+                            'lower ceiling.',
+                        _s.mobileDataLimit,
+                        (v) => _update(_s.copyWith(mobileDataLimit: v)),
+                      ),
+                      _toggle(
+                        'Playback in feeds',
+                        'Play a muted preview of the card under the pointer in '
+                            'the feed. Off by default: it downloads video nobody '
+                            'asked for.',
+                        _s.playbackInFeeds,
+                        (v) => _update(_s.copyWith(playbackInFeeds: v)),
                       ),
                       _toggle(
                         'Audio only',
@@ -454,7 +496,8 @@ class _SettingsPageState extends State<SettingsPage> {
                           onTap: () {
                             Clipboard.setData(
                               ClipboardData(
-                                  text: Session.api.cookiePathsTried.first,),
+                                text: Session.api.cookiePathsTried.first,
+                              ),
                             );
                             _snack('Path copied');
                           },
@@ -506,8 +549,11 @@ class _SettingsPageState extends State<SettingsPage> {
                           ],
                         ),
                       ),
-                      _row('Stored files', _storageSummary(),
-                          trailing: const SizedBox(),),
+                      _row(
+                        'Stored files',
+                        _storageSummary(),
+                        trailing: const SizedBox(),
+                      ),
                       _list(
                         'Video quality',
                         'The ceiling for a download. Each download can still pick its '
