@@ -512,6 +512,12 @@ class PlayerEngine extends ChangeNotifier {
   /// Keep the video player near the audio clock.
   Future<void> _resync() async {
     if (_single) return; // nothing to keep in sync
+    if (_seeking) return; // a seek is already saying where to be
+    final settled = _settledAt;
+    if (settled != null &&
+        DateTime.now().difference(settled) < _settleWindow) {
+      return;
+    }
     final v = _video;
     if (v == null || !_playing) return;
     try {
@@ -624,9 +630,33 @@ class PlayerEngine extends ChangeNotifier {
     return _playing ? pause() : play();
   }
 
+  /// True while a seek is being applied to both players.
+  ///
+  /// The sync loop used to keep running during a seek: it saw the audio land
+  /// first, decided the video was behind by more than the tolerance, and seeked
+  /// the video *again* — then again on the next tick. On a long seek that is a
+  /// burst of video re-opens, which is exactly the "picture breaks up and half
+  /// the video is skipped" report. Nothing corrects the drift faster than the
+  /// seek that is already in flight.
+  bool _seeking = false;
+
+  /// A short quiet window after a seek, before drift correction resumes.
+  ///
+  /// mpv needs a moment to decode from the new position; measuring drift inside
+  /// that window measures the seek, not the sync.
+  DateTime? _settledAt;
+
+  static const _settleWindow = Duration(milliseconds: 600);
+
   Future<void> seek(Duration to) async {
-    await _audio?.seek(to);
-    await _video?.seek(to);
+    _seeking = true;
+    try {
+      await _audio?.seek(to);
+      await _video?.seek(to);
+    } finally {
+      _seeking = false;
+      _settledAt = DateTime.now();
+    }
     _position = to;
     // Seeking is an explicit "I want to be here", so the completed flag has to
     // clear — otherwise a single backwards seek after the end leaves the player
