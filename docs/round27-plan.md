@@ -190,6 +190,31 @@ since it can only fail to downgrade, never silently downgrade a Wi-Fi stream.
 The policy and its tests are ready for the one-line wiring when that module
 returns.
 
+### Session 4
+
+Phase 5 (Android background audio) and Phase 8 (feed previews), plus the Phase 6
+gap closed.
+
+| Item | Where | Status |
+|---|---|---|
+| Mobile-data limit now reads the real network | `session.dart` (`Session.net`), `watch_page._load` | **wired** — it was passing `false`; the Android bridge already answered this for downloads |
+| Foreground service + MediaSession: notification with artwork, title, channel, prev/play-pause/next; lock-screen transport | `android/.../OrinMediaSession.kt` | written, **never compiled** |
+| Audio focus (loss pauses, transient loss pauses and resumes, can-duck ducks), becoming-noisy pause, hardware keys | same file | written, unverified |
+| Channel both ways + keep-awake (`FLAG_KEEP_SCREEN_ON`) | `MainActivity.kt` | written, unverified |
+| Dart seam: payload, command parsing, no-op off Android | `data/background_audio.dart` | `background_audio_test` 12 |
+| Engine → card, card → engine, notification outliving the page | `data/playback_broadcast.dart`, `playback_host.dart` | `playback_broadcast_test` 7 |
+| Audio-only in background, screen awake only while playing | `watch_page.dart` | — |
+| Device checklist | `docs/phase5-device-checklist.md` | the test plan for the first phone |
+| Feed previews: six-clause policy, one reused silent engine, hover **and** focus, dwell 620 ms | `data/feed_preview.dart`, `features/home/feed_preview_host.dart` | `feed_preview_test` 16 |
+
+Numbers: `flutter analyze lib` clean · **490 passed / 33 failed** (455 at the
+start of the session; the 33 are the same round 24-26 files).
+
+Not claimed: anything on the Kotlin side. There is no Android SDK, emulator or
+device here — `OrinMediaSession.kt` has never been compiled, so the first
+`flutter build apk` is where its mistakes will show. That is what the checklist
+opens with.
+
 ### Screenshot status
 
 The full release build still cannot be photographed here: the frame pipeline
@@ -273,7 +298,7 @@ Verification: widget tests over the timer with `pump(Duration)`, plus screenshot
 - Still owed: the *card's* drag / snap / resize gestures on desktop, which is UI
   over the geometry that now exists. No phone behaviour depends on it.
 
-## Phase 5 · Background audio and system integration (Android)
+## Phase 5 · Background audio and system integration (Android) — **written, unverified**
 
 New platform work, no equivalent today (`data/platform_pip.dart` is PiP only):
 
@@ -292,7 +317,7 @@ checklist (call arrives, headphones unplugged, lock screen controls, notificatio
 artwork). **Round-25-style honesty applies: if it isn't tested on a phone, it
 isn't claimed as working.**
 
-## Phase 6 · Playback quality — **done except the network source**
+## Phase 6 · Playback quality — **done**
 
 - Auto by default (already `stream_policy`/`capForNetwork`); add the explicit
   mobile-data limit and the menu entries (Phase 7).
@@ -313,10 +338,15 @@ isn't claimed as working.**
 Each item needs a persisted setting in `OrinSettings` (one field, one migration,
 one test), a menu row, and — for the ones that change playback — an engine call.
 
-## Phase 8 · Feed autoplay previews
+## Phase 8 · Feed autoplay previews — **done**
 
 `Playback in feeds` setting + muted inline preview on hover/focus in the feed.
 Lowest risk, ships last.
+
+Landed: `data/feed_preview.dart` decides when a preview may play (setting,
+reduced motion, hover, live streams, something already playing, dwell) and owns
+one reused silent engine; `features/home/feed_preview_host.dart` is the pointer
+and the paint, wired into `VideoCard` and hooked up once in `main.dart`.
 
 ---
 
