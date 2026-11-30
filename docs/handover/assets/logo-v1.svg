@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Orin Tube mark, variant 1: aperture play">
+  <defs>
+    <linearGradient id="ring" x1="0" y1="0" x2="752.37" y2="964.07" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.55" stop-color="#E6E6E6"/>
+      <stop offset="1" stop-color="#9A9A9A"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="0.62" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="224" ry="224" fill="#0A0A0B"/>
+  <circle cx="512" cy="512" r="392" fill="url(#glow)"/>
+  <circle cx="512" cy="512" r="294.5" fill="none" stroke="url(#ring)" stroke-width="89.3"/>
+  <path d="M440.75 383.75 L673.5 512 L440.75 640.25 Z"
+        fill="#F7F7F7" stroke="#F7F7F7" stroke-width="39.9" stroke-linejoin="round"/>
+</svg>
