@@ -152,3 +152,42 @@ still be there.
 
 `0.1.0+29`. This is the first build whose Kotlin half has been through a
 compiler, so it is the first one worth installing over `0.1.0+26`.
+
+## The RPM (this round, as asked)
+
+The Linux desktop package, built here rather than described: `flutter build
+linux --release` → `packaging/linux/make-bundle.sh` → `rpmbuild -bb`.
+
+```
+orin-tube-0.1.0-29.x86_64.rpm   14 MB   101 files   installs to /usr/lib64/orin-tube
+```
+
+Toolchain used: Debian 13, clang 19, cmake, ninja, GTK 3.24.49, libmpv 2.5.0,
+rpmbuild 4.20. Nothing about the spec changed except `Release: 7 → 29` and a
+changelog entry for the rounds since — the packaging itself was already right,
+which is why this was one command and not a rescue.
+
+Two parts of the spec earned their keep at run time:
+
+- `Requires: mpv-libs` plus rpm's own `libmpv.so.2()(64bit)` — media_kit loads the
+  *system* libmpv, so that is the dependency whose absence means a black rectangle
+  instead of a player;
+- `Provides: libflutter_linux_gtk.so()(64bit)` — the engine's soname lives inside
+  the bundle, not on the linker path, and without the provide the install fails
+  with "nothing provides libflutter_linux_gtk.so()(64bit)".
+
+### It runs
+
+The payload was unpacked with `rpm2cpio` and started on a headless X server, then
+photographed. Six screens — home, watch, search, channel, playlist, shorts —
+rendered real content from the network: `docs/shots/round29-rpm-home.png` is the
+packaged binary's own home screen, thumbnails and all.
+
+**What is not verified:** the four click-driven cases in `tool/smoke-linux.sh`
+(Trends, Library, Settings, the account popover). Synthetic pointer events do not
+reach the Flutter window in this sandbox — `xdotool` reports `WINDOW=0` for a
+point that is inside a mapped, viewable, non-override-redirect window, so the
+click lands on the root window and the harness photographs a screen it never
+touched. It behaves the same with and without a window manager. That is an
+environment limitation, not a finding about the app, but it does mean those four
+screens are unproven here and should be clicked by hand.
