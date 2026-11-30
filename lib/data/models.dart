@@ -50,17 +50,29 @@ class Video {
   final double? progress;
   final bool isLive;
 
+  /// The colour a card waits in while its picture is on the way.
+  ///
+  /// One neutral grey for every card, at every size, in every rail.
+  ///
+  /// This used to hash the video id into a hue pair — aqua, azure, violet — on
+  /// the argument that gradient artwork for a missing thumbnail should be
+  /// distinguishable. What it actually did was make a feed that had not arrived
+  /// yet look like a colour chart: twenty unrelated gradients, each with a ring
+  /// in it, every one of them about to be replaced by a photograph. The
+  /// placeholder is not the content; it should look like a hole the content will
+  /// fill, and a hole has one colour.
   LinearGradient get art => LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [
-          HSLColor.fromAHSL(1, h1, .92, .58).toColor(),
-          HSLColor.fromAHSL(1, h2, .86, .42).toColor(),
-        ],
+        colors: [OrinColor.fillSoft, OrinColor.fillMid],
       );
 
-  /// Deterministic hue pair from the video id, so a given video always gets the
-  /// same artwork — the same trick NewPipe/LibreTube use for missing thumbnails.
+  /// Deterministic hue pair from the video id.
+  ///
+  /// Kept because the model carries `h1`/`h2` and several surfaces construct a
+  /// `Video` with them, but no longer consulted: [art] is one neutral grey for
+  /// every video (see the note there). Retiring the fields outright is a bigger
+  /// change than the placeholder is worth.
   static (double, double) huePair(String id) {
     var h = 0;
     for (final unit in id.codeUnits) {
