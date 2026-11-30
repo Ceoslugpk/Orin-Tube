@@ -11,6 +11,11 @@ Widget _host({
   List<bool>? holds,
   Duration position = const Duration(seconds: 100),
   EdgeInsets insets = EdgeInsets.zero,
+  bool locked = false,
+  VoidCallback? onLockedTap,
+  bool pinch = false,
+  VoidCallback? onPinchIn,
+  VoidCallback? onPinchOut,
 }) =>
     MaterialApp(
       home: Scaffold(
@@ -32,6 +37,11 @@ Widget _host({
               systemGestureInsets: insets,
               holdToSpeedUp: hold,
               onHoldSpeed: holds?.add,
+              locked: locked,
+              onLockedTap: onLockedTap,
+              pinchGestures: pinch,
+              onPinchIn: onPinchIn,
+              onPinchOut: onPinchOut,
               child: const ColoredBox(color: Colors.black),
             ),
           ),
@@ -203,6 +213,83 @@ void main() {
     await tester.pump();
     await gesture.cancel();
     await tester.pumpAndSettle();
+    expect(seeks, isEmpty);
+  });
+
+  // ── round 34: touch lock and pinch ────────────────────────────────────
+
+  testWidgets('a locked picture answers a tap with the hint, not the transport',
+      (tester) async {
+    var lockedTaps = 0;
+    var taps = 0;
+    await tester.pumpWidget(_host(
+      seeks: [],
+      locked: true,
+      onLockedTap: () => lockedTaps++,
+    ));
+    await tester.tap(find.byType(PlayerGestureLayer));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(lockedTaps, 1);
+    expect(taps, 0);
+  });
+
+  testWidgets('a locked picture does not seek on a double tap', (tester) async {
+    final seeks = <Duration>[];
+    await tester.pumpWidget(_host(seeks: seeks, locked: true));
+    final box = tester.getCenter(find.byType(PlayerGestureLayer));
+    const far = Offset(150, 0);
+    await tester.tapAt(box + far);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(box + far);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(seeks, isEmpty);
+  });
+
+  testWidgets('pinching in drops to the mini player, pinching out goes big',
+      (tester) async {
+    var pinchedIn = 0;
+    var pinchedOut = 0;
+    await tester.pumpWidget(_host(
+      seeks: [],
+      pinch: true,
+      onPinchIn: () => pinchedIn++,
+      onPinchOut: () => pinchedOut++,
+    ));
+    final centre = tester.getCenter(find.byType(PlayerGestureLayer));
+
+    // Two fingers closing: 100 dp apart down to 40.
+    final a = await tester.startGesture(centre - const Offset(50, 0));
+    final b = await tester.startGesture(centre + const Offset(50, 0));
+    await a.moveBy(const Offset(30, 0));
+    await b.moveBy(const Offset(-30, 0));
+    await a.up();
+    await b.up();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(pinchedIn, 1);
+
+    // And opening: 40 dp apart out to 120.
+    final c = await tester.startGesture(centre - const Offset(20, 0));
+    final d = await tester.startGesture(centre + const Offset(20, 0));
+    await c.moveBy(const Offset(-40, 0));
+    await d.moveBy(const Offset(40, 0));
+    await c.up();
+    await d.up();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(pinchedOut, 1);
+  });
+
+  testWidgets('a pinch in the middle of the picture does not also seek',
+      (tester) async {
+    final seeks = <Duration>[];
+    await tester.pumpWidget(_host(seeks: seeks, pinch: true));
+    final centre = tester.getCenter(find.byType(PlayerGestureLayer));
+    final a = await tester.startGesture(centre - const Offset(60, 0));
+    final b = await tester.startGesture(centre + const Offset(60, 0));
+    await a.moveBy(const Offset(40, 0));
+    await b.moveBy(const Offset(-40, 0));
+    await a.up();
+    await b.up();
+    await tester.pump(const Duration(milliseconds: 50));
     expect(seeks, isEmpty);
   });
 }
