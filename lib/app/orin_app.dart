@@ -3,16 +3,24 @@ import 'package:material_ui/material_ui.dart';
 import '../design/tokens.dart';
 import 'deep_links.dart';
 import 'shell.dart';
+import 'splash_gate.dart';
 
 /// The app. Wraps the shell in a listener on [ThemeController], so switching
 /// mode or accent repaints the whole tree — and because the controller lerps the
 /// palette, the change is a 420 ms cross-fade rather than a snap.
 class OrinApp extends StatefulWidget {
-  const OrinApp({super.key, this.initialLink});
+  const OrinApp({super.key, this.initialLink, this.boot});
 
   /// A link from the process arguments (desktop `%U` launches). Opened once,
   /// after the first frame, so the shell exists underneath it.
   final String? initialLink;
+
+  /// Everything `main()` has to finish before the shell is worth showing:
+  /// the library on disk, the feed-preview hooks, the desktop title bar.
+  ///
+  /// Null means "nothing to wait for" — a widget test, a hot restart — and the
+  /// shell is painted straight away, with no splash to skip through.
+  final Future<void>? boot;
 
   @override
   State<OrinApp> createState() => _OrinAppState();
@@ -86,7 +94,7 @@ class _OrinAppState extends State<OrinApp> with WidgetsBindingObserver {
           // widget is identical. That silently froze the shell against the very
           // thing it was supposed to show — a theme change.
           // ignore: prefer_const_constructors
-          home: OrinShell(),
+          home: SplashGate(boot: widget.boot, child: OrinShell()),
         );
       },
     );
