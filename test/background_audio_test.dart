@@ -1,3 +1,5 @@
+import 'dart:io' show File;
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orintube/data/background_audio.dart';
@@ -101,6 +103,27 @@ void main() {
     });
   });
 
+  group('the notification permission', () {
+    test('the verb Kotlin answers is "requestNotifications"', () {
+      // The two halves are named in one place only by agreement; a rename on
+      // either side makes the card silently stop appearing on Android 13+.
+      final source = File(
+        'android/app/src/main/kotlin/dev/orin/orintube/MainActivity.kt',
+      ).readAsStringSync();
+      expect(
+          source, contains('"requestNotifications" -> requestNotifications'));
+      expect(source, contains('POST_NOTIFICATIONS'));
+      expect(source, contains('onRequestPermissionsResult'));
+    });
+
+    test('Dart asks with that exact verb', () async {
+      // Off Android the call never reaches the channel, so the verb is checked
+      // where it is written: one string, one place.
+      final source = File('lib/data/background_audio.dart').readAsStringSync();
+      expect(source, contains("invokeMethod<bool>('requestNotifications')"));
+    });
+  });
+
   group('the bridge on a platform that has none', () {
     test('is inert off Android', () async {
       final audio = BackgroundAudio();
@@ -111,6 +134,11 @@ void main() {
       await audio.stop();
       await audio.setKeepAwake(true);
       expect(await audio.canPostNotifications(), isFalse);
+      expect(
+        await audio.requestPostNotifications(),
+        isFalse,
+        reason: 'asking a non-Android platform for a permission is a no-op',
+      );
     });
 
     test('update before start does nothing, so no empty notification appears',
