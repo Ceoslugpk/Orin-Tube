@@ -18,6 +18,7 @@ import '../../data/sponsor_skip.dart';
 import '../../data/player_surface.dart';
 import '../../data/stream_policy.dart';
 import '../../data/repeat.dart';
+import '../../data/stream_recovery.dart';
 import '../../data/orin_api.dart';
 import '../../data/session.dart';
 import '../../data/playback_host.dart';
@@ -108,6 +109,13 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
 
   bool _loading = true;
   String? _error;
+
+  /// One automatic re-resolve per page, for the stale-link case only.
+  ///
+  /// A signed googlevideo URL that expired between being resolved and being
+  /// opened is not a broken video; it is a URL with a birthday. See
+  /// `isStaleStreamLink` — one retry, then the error card is honest.
+  bool _freshLinkRetried = false;
   bool _showChrome = true;
   bool _descriptionExpanded = false;
   bool _commentsOpen = false;
@@ -238,9 +246,15 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     // video, at this very second. Resolving the stream again would stop it,
     // buffer, and start over — the opposite of what expanding means. So the page
     // adopts what is running and only fetches the surfaces around it.
+    // ...and the engine has not already failed. Adopting a dead engine was the
+    // other half of the stale-link bug: the page showed its error and no retry
+    // could clear it, because the failure belonged to the engine it inherited.
+    final inherited = PlaybackHost.instance.engine;
     final running = PlaybackHost.instance.info?.videoId == widget.videoId &&
-        PlaybackHost.instance.engine != null &&
-        _engine.hasStream;
+        inherited != null &&
+        _engine.hasStream &&
+        _engine.error == null &&
+        !_engine.isCompleted;
     if (running) {
       _adoptRunning();
     } else {
@@ -333,12 +347,34 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
 
   void _onEngine() {
     if (!mounted) return;
+    _retryStaleLink();
     setState(() {});
     // Persist watch progress every ~10 s of playback, not on every tick.
     _historyTimer ??= Timer(const Duration(seconds: 10), () {
       _historyTimer = null;
       _saveHistory();
     });
+  }
+
+  /// The failure that is a retry, not an error.
+  ///
+  /// `PlayerEngine` surfaces mpv's own words — `video: Failed to open
+  /// https://rr2---sn-….googlevideo.com/videoplayback?expire=…` — and this page
+  /// used to paint that string in the error card, raw, over a black picture.
+  /// It reaches the listener asynchronously, so it cannot be caught by the
+  /// `await _engine.open(...)` above: this is the only place that sees it in
+  /// time to do something better than apologise.
+  ///
+  /// What it does: asks for a freshly resolved stream and re-opens, and says so
+  /// in a toast. Once. A second failure is a real failure and gets the card.
+  void _retryStaleLink() {
+    if (_freshLinkRetried || _loading || !mounted) return;
+    final message = _engine.error;
+    if (!isStaleStreamLink(message)) return;
+    _freshLinkRetried = true;
+    recordStaleLinkRetry(where: 'watch', error: message);
+    _toast(staleLinkToast);
+    unawaited(_load(refresh: true));
   }
 
   void _saveHistory() {
@@ -1451,7 +1487,11 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
       // The engine's own failures (a decoder rejecting the track, a URL
       // that expired) were invisible before: the page only showed what
       // the page itself had caught, so a black rectangle had no reason.
-      error: _error ?? _engine.error,
+      // While a stale-link retry is in flight the engine still carries the old
+      // failure; painting it would show the very URL this is replacing.
+      error: _loading || (_freshLinkRetried && _error == null)
+          ? _error
+          : (_error ?? _engine.error),
       segments: _segments,
       fullscreen: _fullscreen,
       showChrome: _showChrome,
