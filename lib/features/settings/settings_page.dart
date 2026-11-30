@@ -15,6 +15,7 @@ import '../../data/browser_cookies.dart';
 import '../../data/download_locations.dart';
 import '../../data/session.dart';
 import '../../data/playback_host.dart';
+import '../../data/player_engine.dart';
 import '../../data/app_icon.dart';
 import '../../data/feed_filters.dart';
 import '../../data/subscription_import.dart';
@@ -306,8 +307,13 @@ class _SettingsPageState extends State<SettingsPage> {
                       ),
                       _toggle(
                         'Stable volume',
-                        'Even out loud and quiet passages, so a whisper and an '
-                            'explosion sit at the same level.',
+                        audioLevelingAvailable
+                            ? 'Even out loud and quiet passages, so a whisper '
+                                'and an explosion sit at the same level.'
+                            : 'Even out loud and quiet passages, so a whisper '
+                                'and an explosion sit at the same level. '
+                                'Desktop only: the phone build of libmpv '
+                                'ships without audio filters.',
                         _s.stableVolume,
                         (v) => _update(_s.copyWith(stableVolume: v)),
                       ),
