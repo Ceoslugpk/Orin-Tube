@@ -275,6 +275,15 @@ class _SettingsPageState extends State<SettingsPage> {
                         },
                       ),
                       _toggle(
+                        'Pinch on the picture',
+                        'Two fingers on the player: pinch out to go fullscreen, '
+                            'pinch in to drop to the mini player. Off by default '
+                            'on a desktop, where a trackpad pinch belongs to the '
+                            'window and not to the video.',
+                        _s.pinchGestures,
+                        (v) => _update(_s.copyWith(pinchGestures: v)),
+                      ),
+                      _toggle(
                         'Reduce motion',
                         'Drops sliding, zooming and scaling effects across the '
                             'app and cross-fades between pages instead. Fades and '
