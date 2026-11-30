@@ -289,9 +289,18 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
   /// the video every time the user pulled down the shade.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final background = state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden;
+    // Leaving the app is when the media card earns its keep: Android should not
+    // show a notification for a video the user is already looking at, but the
+    // moment the app is backgrounded the card is the only way back to the
+    // player. The notification permission (Android 13+) is asked for then, not
+    // at launch.
+    if (background && _engine.hasStream && !_engine.isCompleted) {
+      unawaited(PlaybackHost.instance.publishCard(askPermission: true));
+    }
     if (!Session.library.settings.pauseOnBackground) return;
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden) {
+    if (background) {
       if (_engine.isPlaying) _engine.pause();
     }
   }
