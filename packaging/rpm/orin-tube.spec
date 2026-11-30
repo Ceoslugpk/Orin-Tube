@@ -1,6 +1,6 @@
 Name:           orin-tube
 Version:        0.1.0
-Release:        29%{?dist}
+Release:        30%{?dist}
 Summary:        Private, libre YouTube client — no account, no tracking
 
 License:        GPL-3.0-or-later
@@ -122,6 +122,17 @@ install -m 0644 %{SOURCE4} %{buildroot}%{_datadir}/icons/hicolor/512x512/apps/de
 %{_datadir}/icons/hicolor/512x512/apps/dev.orin.orintube.png
 
 %changelog
+* Mon Nov 30 2026 Orin Tube <noreply@orin.dev> - 0.1.0-30
+- The player works on a phone again. Stable volume sets mpv's `af` to
+  `dynaudnorm`; desktop libmpv has that filter, the Android and iOS libmpv builds
+  media_kit bundles do not, so the request came back as an error-stream line
+  ("Option af: dynaudnorm doesn't exist") — and the error handler turned every
+  error-stream line into "Cannot play this video", over a picture that was
+  playing. The filter is now only requested where it exists, a missing filter is
+  a Diagnostics line rather than a dead player, and the card has a way out that
+  is not "try another client". No change for this package's libmpv, which has
+  the filter: the desktop behaviour is untouched.
+
 * Sun Nov 29 2026 Orin Tube <noreply@orin.dev> - 0.1.0-29
 - The Android build compiles again. `0.1.0+27` failed 46 seconds into
   `:app:compileDebugKotlin`: the media notification called
