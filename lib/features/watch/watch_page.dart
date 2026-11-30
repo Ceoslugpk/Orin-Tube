@@ -916,6 +916,7 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
       onToggleChrome: _toggleChrome,
       onToggleFullscreen: _userToggleFullscreen,
       onRetry: () => _load(refresh: true),
+      onDismissError: _engine.dismissError,
       clock: _clock,
       chapters: _info?.chapters ?? const [],
       isLive: _engine.isLive,
@@ -1667,8 +1668,13 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
                   PlayerMenuItem<String>(
                     label: 'Stable volume',
                     value: 'stable',
-                    detail:
-                        Session.library.settings.stableVolume ? 'On' : 'Off',
+                    // The phone's libmpv has no audio filters, so saying "On"
+                    // there would be a switch that does nothing.
+                    detail: !_engine.levelsAvailable
+                        ? 'Desktop only'
+                        : (Session.library.settings.stableVolume
+                            ? 'On'
+                            : 'Off'),
                   ),
                   PlayerMenuItem<String>(
                     label: 'Ambient mode',
@@ -1857,6 +1863,7 @@ class _PlayerSurface extends StatelessWidget {
     required this.onToggleChrome,
     required this.onToggleFullscreen,
     required this.onRetry,
+    this.onDismissError,
     required this.clock,
     required this.chapters,
     required this.isLive,
@@ -1902,6 +1909,10 @@ class _PlayerSurface extends StatelessWidget {
   final VoidCallback onToggleChrome;
   final VoidCallback onToggleFullscreen;
   final VoidCallback onRetry;
+
+  /// Leave the picture alone: clear a failure the user does not want to act on.
+  /// Only offered when there is a picture behind the card.
+  final VoidCallback? onDismissError;
   final String Function(Duration) clock;
   final List<core.Chapter> chapters;
   final bool isLive;
@@ -2126,6 +2137,31 @@ class _PlayerSurface extends StatelessWidget {
                                   ),
                                 ),
                               ),
+                              // One action, and it was "leave": a misreported
+                              // complaint over a working picture left the
+                              // player with no way back in. When there is a
+                              // picture, there is now a way to keep it.
+                              if (controller != null &&
+                                  onDismissError != null) ...[
+                                const SizedBox(height: 10),
+                                GestureDetector(
+                                  onTap: onDismissError,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    child: Text(
+                                      'Keep watching',
+                                      style: OrinType.caption.copyWith(
+                                        fontSize: 11.5,
+                                        color: OrinColor.ink2,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
