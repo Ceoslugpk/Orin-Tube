@@ -161,12 +161,29 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!Session.library.settings.pauseOnBackground) return;
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden) {
-      if (_engine.isPlaying) _engine.pause();
+    final leaving =
+        state == AppLifecycleState.paused || state == AppLifecycleState.hidden;
+
+    if (!Session.library.settings.pauseOnBackground) {
+      // Background playback: keep the sound and drop the picture. The video
+      // player is a GL surface nobody is looking at, and on a phone it is the
+      // difference between an hour of audio and twenty minutes of battery.
+      if (leaving && _engine.isPlaying) {
+        unawaited(_engine.setAudioOnly(true));
+        _audioOnlyForBackground = true;
+      } else if (!leaving && _audioOnlyForBackground) {
+        _audioOnlyForBackground = false;
+        unawaited(_engine.setAudioOnly(false));
+      }
+      return;
     }
+
+    if (leaving && _engine.isPlaying) _engine.pause();
   }
+
+  /// True when the video track was dropped because the app went away, so coming
+  /// back knows to put it back. A user who chose audio-only keeps it.
+  bool _audioOnlyForBackground = false;
 
   @override
   void dispose() {
@@ -175,7 +192,13 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     _historyTimer?.cancel();
     _countdownTimer?.cancel();
     _engine.removeListener(_onEngine);
-    if (!_adopted) _engine.dispose();
+    if (!_adopted) {
+      // The page is going away for good, so the card goes with it. When playback
+      // was handed to the mini player, `_adopted` is true and the host owns the
+      // broadcast from here on.
+      unawaited(PlaybackHost.instance.broadcast.shut());
+      _engine.dispose();
+    }
     if (_fullscreen) {
       SystemChrome.setPreferredOrientations(DeviceOrientation.values);
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -185,6 +208,12 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
 
   void _onEngine() {
     if (!mounted) return;
+    // The screen stays on while something is playing, and goes back to its own
+    // timeout the moment it is not — a flag set once at open would keep the
+    // display awake through a paused video forever.
+    unawaited(
+      PlaybackHost.instance.broadcast.audio.setKeepAwake(_engine.isPlaying),
+    );
     setState(() {});
     // Persist watch progress every ~10 s of playback, not on every tick.
     _historyTimer ??= Timer(const Duration(seconds: 10), () {
@@ -300,6 +329,9 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
       // The setting is applied to every new stream: a filter that only takes
       // effect after someone opens the menu is a filter that looks broken.
       unawaited(_engine.setStableVolume(settings.stableVolume));
+      // Background audio follows this engine from now on: the lock screen gets
+      // a card, and its buttons come back as commands.
+      PlaybackHost.instance.broadcast.attach(_engine);
       setState(() => _loading = false);
       _scheduleHide();
 
