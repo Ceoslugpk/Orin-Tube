@@ -44,8 +44,7 @@ void main() {
     } catch (_) {}
   });
 
-  Future<void> boot(WidgetTester tester,
-      {Size size = const Size(1280, 900)}) async {
+  Future<void> boot(WidgetTester tester, {Size size = const Size(1280, 900)}) async {
     await tester.runAsync(
       () => Session.boot(
         dataOverride: tmp.path,
@@ -114,6 +113,7 @@ void main() {
     testWidgets('a pushed route has no underlined text', (tester) async {
       await boot(tester);
       await tester.pumpWidget(const OrinApp());
+      await tester.pump(const Duration(milliseconds: 2000)); // the splash holds the first 1.5 s
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 260));
 
@@ -141,6 +141,7 @@ void main() {
     ) async {
       await boot(tester);
       await tester.pumpWidget(const OrinApp());
+      await tester.pump(const Duration(milliseconds: 2000)); // the splash holds the first 1.5 s
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 260));
 
@@ -168,6 +169,7 @@ void main() {
     testWidgets('Escape does what the chevron promises', (tester) async {
       await boot(tester);
       await tester.pumpWidget(const OrinApp());
+      await tester.pump(const Duration(milliseconds: 2000)); // the splash holds the first 1.5 s
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 260));
 
