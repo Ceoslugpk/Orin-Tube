@@ -5,13 +5,32 @@ branch carries only the zips, so `main` stays source-only.
 
 | Round | Version | File | What it is |
 |---|---|---|---|
-| 29 | `0.1.0+29` | `orin-tube-round29.zip` | full source, 641 files, 16 MB |
-| 29 | `0.1.0-29` | `orin-tube-0.1.0-29.x86_64.rpm` | Fedora/RHEL/openSUSE x86_64 package, 14 MB |
+| 30 | `0.1.0+30` | `orin-tube-round30.zip` | full source, 645 files, 17 MB — **the player fix** |
+| 30 | `0.1.0-30` | `orin-tube-0.1.0-30.x86_64.rpm` | Fedora/RHEL/openSUSE x86_64, 14 MB |
+| 29 | `0.1.0+29` | `orin-tube-round29.zip` | the build fix (superseded by 30) |
+| 29 | `0.1.0-29` | `orin-tube-0.1.0-29.x86_64.rpm` | superseded by 30 |
+
+**Install 30, not 29.** 29 compiles but its player puts "Cannot play this video"
+over every video on a phone.
 
 ```
-orin-tube-round29.zip               dc4739ca5899569bd4c388bcc8b2773f90e16a4e453c2d31066c2990e84209ad
-orin-tube-0.1.0-29.x86_64.rpm       f776f4dbf591139f44bcb7ffc4e3baa1ec5c9132eb9e16a9c4bdc65c996d8213
+orin-tube-round30.zip               19056641…  (see below)
+orin-tube-0.1.0-30.x86_64.rpm       ba1cdf895707eb0423831d000c557a2149775f982e9c6074f6c84d55423bd705
 ```
+
+## Round 30 — the player works on a phone again
+
+Stable volume sets mpv's `af` to `dynaudnorm`. Desktop libmpv has that filter; the
+libmpv media_kit bundles for Android and iOS do not, so mpv logged
+`Option af: dynaudnorm doesn't exist` — and every line on mpv's error stream was
+being turned into "Cannot play this video", over a picture that was playing. The
+only button on that card re-opened the streams and asked for the same filter
+again.
+
+Now: the filter is only requested where it exists, a missing filter is a
+Diagnostics line instead of a dead player, the error card can be dismissed, and
+the settings say "Desktop only" where levelling cannot work. Full write-up:
+`main:docs/round30-player-fix.md`.
 
 ## The RPM
 
