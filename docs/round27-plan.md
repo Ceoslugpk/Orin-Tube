@@ -154,7 +154,8 @@ two Phase-0 blockers the player work needed are gone.
 | Rotation: landscape → fullscreen unless the setting locks it, portrait → back, and a fullscreen the person asked for is never undone by turning the phone | `rotation_policy.dart` + `didChangeMetrics` | `rotation_policy_test` 8 |
 
 Numbers: `flutter analyze lib` clean · `flutter test --exclude-tags live`
-**422 passed / 33 failed**, from 335/36 at the start of the session. Every one of
+**455 passed / 33 failed** after session 3 (422 at the start of it,
+335/36 at the start of the round). Every one of
 the 33 lives in the 18 Phase-0 files that still cannot compile (`app/*`,
 `data/network_status`, `features/reminder/*`, `download_pill`, `round20–26`
 audits); nothing under `watch/` or `player` fails.
@@ -163,6 +164,31 @@ Tooling note for the next session: `theme.fontFamily` does **not** reach text in
 a widget test (the test font wins) — the family has to sit on a
 `DefaultTextStyle` the text inherits from. `tool/shot_chrome_test.dart` does
 that, and is how the screenshots below were made.
+
+### Session 3
+
+Phase 6 and Phase 7, on top of session 2's overlay work.
+
+| Item | Where | Proof |
+|---|---|---|
+| Quality menu: Auto / Higher / Data saver / 144p–2160p, each a ceiling, committed by reopening the stream at the playhead | `data/quality_menu.dart`, `watch_page._openQuality` | `quality_menu_test` 25 |
+| Mobile-data limit as a *cap* that never raises a lower ceiling and never overrides Higher | `quality_menu.effectiveQualityHeight` | same file |
+| Audio track row, only when the video offers more than one; switching reopens that URL at the same position | `player_engine.switchAudio`, `_openAudioTracks` | engine + sheet |
+| Stable volume (mpv `dynaudnorm`, applied to every newly opened stream and to a running one when the switch moves) | `player_engine.setStableVolume` | device-unverified |
+| Ambient mode: a 28 px halo behind the picture, opt-in | `_PlayerSurface.ambient` | — |
+| Touch lock: hides the chrome, neutralises the gestures, one pill left to unlock | `_locked`, `player_status_overlays.LockPill` | `player_status_overlays_test` 8 |
+| Buffering spinner: "Buffering" while waiting, "Still loading" when the download ran out | `player_status_overlays.BufferingBadge` | same file |
+| Settings rows for stable volume, ambient, mobile-data limit, playback in feeds | `settings_page.dart` | — |
+
+Screenshots: `docs/shots/round27-quality.png` joins the chrome and mini-bar
+shots, all from `tool/shot_chrome_test.dart`.
+
+Known gap, stated rather than hidden: the **mobile-data limit has no network
+source to read**. `data/network_status.dart` is one of the modules this tree
+never got back, so the player passes `onMobileData: false` — the safe direction,
+since it can only fail to downgrade, never silently downgrade a Wi-Fi stream.
+The policy and its tests are ready for the one-line wiring when that module
+returns.
 
 ### Screenshot status
 
@@ -266,7 +292,7 @@ checklist (call arrives, headphones unplugged, lock screen controls, notificatio
 artwork). **Round-25-style honesty applies: if it isn't tested on a phone, it
 isn't claimed as working.**
 
-## Phase 6 · Playback quality
+## Phase 6 · Playback quality — **done except the network source**
 
 - Auto by default (already `stream_policy`/`capForNetwork`); add the explicit
   mobile-data limit and the menu entries (Phase 7).
@@ -275,7 +301,7 @@ isn't claimed as working.**
 - Errors: clear message + retry with a **fresh** stream (the round-26 rule; must
   be re-applied to whatever player code Phase 0 lands).
 
-## Phase 7 · The settings menu
+## Phase 7 · The settings menu — **done**
 
 `player_menu.dart` (missing — Phase 0) plus new entries:
 

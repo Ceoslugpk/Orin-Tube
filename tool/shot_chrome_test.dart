@@ -22,6 +22,8 @@ import 'package:orintube/design/tokens.dart';
 import 'package:orintube/features/watch/playback_cluster.dart';
 import 'package:orintube/features/watch/player_chrome_button.dart';
 import 'package:orintube/features/watch/mini_player.dart';
+import 'package:orintube/features/watch/player_menu.dart';
+import 'package:orintube/data/quality_menu.dart';
 import 'package:orintube/features/watch/scrub_bar.dart';
 
 const _fonts = '/home/user/.cache/flutter/bin/cache/artifacts/material_fonts';
@@ -221,6 +223,55 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 400));
     await _shoot(tester, key, 'docs/shots/round27-mini-bar.png');
+  });
+
+  testWidgets('the quality card', (tester) async {
+    tester.view.physicalSize = const Size(780, 1160);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.reset);
+
+    final key = GlobalKey();
+    const current = autoQualityHeight;
+    await tester.pumpWidget(
+      app(
+        key,
+        ColoredBox(
+          color: const Color(0xFF0E1118),
+          child: Center(
+            child: SizedBox(
+              width: 360,
+              child: PlayerMenuCard<String>(
+                title: 'Quality',
+                note: 'A ceiling, not a promise: a video that tops out lower '
+                    'plays lower.',
+                items: [
+                  for (final id in [qualityAuto, qualityHigher, qualitySaver])
+                    PlayerMenuItem<String>(
+                      label: qualityLabel(id),
+                      value: id,
+                      detail: qualityDetail(id),
+                      selected: id ==
+                          qualityIdFor(
+                            maxVideoHeight: current,
+                            dataSaver: false,
+                          ),
+                    ),
+                  for (final height in qualityHeights)
+                    PlayerMenuItem<String>(
+                      label: '${height}p',
+                      value: 'h$height',
+                      selected: false,
+                    ),
+                ],
+                onPick: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    await _shoot(tester, key, 'docs/shots/round27-quality.png');
   });
 }
 
