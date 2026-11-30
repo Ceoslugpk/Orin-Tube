@@ -335,6 +335,26 @@ def build_linux(master: Image.Image) -> None:
     print("  packaging/flatpak/dev.orin.orintube.svg")
 
 
+# ── Android launch (the native half of the splash) ──────────────────────────
+def build_launch(master: Image.Image) -> None:
+    """The two bitmaps the launch window draws while Flutter is starting.
+
+    `orin_splash_logo` is the pre-Android-12 launch window's centred bitmap: the
+    mark at 96 dp on the brand's own background. `orin_splash_icon` is the same
+    mark sized for the Android 12 splash API, which wants a 288 dp canvas with
+    the artwork inside the middle 192 dp (its own mask crops the rest).
+    """
+    print("android launch")
+    res = ROOT / "android" / "app" / "src" / "main" / "res"
+    for density, scale in DENSITIES.items():
+        logo = int(96 * scale)
+        save(on_square(master, logo, inset=0.0),
+             res / f"drawable-{density}" / "orin_splash_logo.png")
+        icon = int(288 * scale)
+        save(on_square(master, icon, inset=1 / 6),
+             res / f"drawable-{density}" / "orin_splash_icon.png")
+
+
 def main() -> None:
     if not MASTER.exists():
         raise SystemExit(f"no master at {MASTER}")
@@ -345,6 +365,7 @@ def main() -> None:
     build_macos(master)
     build_windows(master)
     build_linux(master)
+    build_launch(master)
 
 
 if __name__ == "__main__":
