@@ -13,6 +13,52 @@ import 'sponsor_skip.dart';
 
 export 'live_edge.dart' show kLiveEdgeThreshold, isBehindLiveEdgeAt;
 
+/// Whether this platform's libmpv has the audio filter chain Orin asks for.
+///
+/// The Android and iOS libmpv builds that media_kit bundles are compiled without
+/// the lavfi filter set, so `af=dynaudnorm` is not merely ignored there — mpv
+/// logs `Option af: dynaudnorm doesn't exist` at error level. Desktop libmpv
+/// (the system one on Linux, the bundled one on Windows and macOS) has it.
+bool get audioLevelingAvailable =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.linux ||
+        defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.windows);
+
+/// mpv's error stream is not a list of playback failures.
+///
+/// It carries everything logged at error level, and one of the things it carries
+/// on a phone is an audio filter that build of libmpv does not have. `0.1.0+29`
+/// turned each of those lines into a full-surface "Cannot play this video" over
+/// a picture that was playing perfectly well — the player looked broken, seek
+/// and fullscreen did nothing anyone could see, and the only offered action was
+/// "Try another client", which retried the same filter and failed the same way.
+///
+/// So: a filter the build lacks is a line in Diagnostics, not a dead player.
+/// Everything else stays fatal, because a dead stream deserves to say so.
+bool isHarmlessPlayerError(String message) {
+  final text = message.toLowerCase();
+  // `af` is the audio filter chain; the property is the only thing Orin sets.
+  if (text.contains('option af')) return true;
+  if (text.contains('audio filter') &&
+      (text.contains("doesn't exist") ||
+          text.contains('does not exist') ||
+          text.contains('not found'))) {
+    return true;
+  }
+  if (text.contains('unknown filter') || text.contains('no such filter')) {
+    return true;
+  }
+  // Some mpv builds drop the "Option af:" prefix and name the filter instead:
+  // "dynaudnorm doesn't exist". Matching the missing filter by name is worth it —
+  // a false negative here is a dead player, which is the bug this exists for.
+  if (text.contains('dynaudnorm') &&
+      (text.contains("doesn't exist") || text.contains('does not exist'))) {
+    return true;
+  }
+  return false;
+}
+
 /// Plays a YouTube video without downloading or muxing it: the video-only and
 /// audio-only DASH streams are opened in two libmpv instances at the same time,
 /// the audio one is the audible clock and the video one is muted.
@@ -73,6 +119,12 @@ class PlayerEngine extends ChangeNotifier {
   /// phone speaker.
   bool _stableVolume = true;
 
+  /// Whether asking for a filter is worth attempting. False on Android and iOS
+  /// (their libmpv has no filter set), and false for the rest of the session
+  /// once a platform has refused one — trying again every time a track opens
+  /// would just repeat the same error into the log.
+  bool _levelsAvailable = audioLevelingAvailable;
+
   /// True when playback runs off one URL (an HLS manifest) instead of the
   /// two DASH tracks. Some player responses offer only that.
   bool _single = false;
@@ -120,7 +172,23 @@ class PlayerEngine extends ChangeNotifier {
   core.StreamFormat? get audioTrack => _audioFormat;
   int get audioTrackCount => _info?.audioStreams.length ?? 0;
   bool get stableVolume => _stableVolume;
+
+  /// False when this platform's player has no audio filters, so the settings
+  /// switch can say "desktop only" instead of pretending to work.
+  bool get levelsAvailable => _levelsAvailable;
+
   String? get error => _error;
+
+  /// Clear a failure the user has decided not to care about.
+  ///
+  /// The card covers the picture and offers one action; if the picture is
+  /// actually fine — which is what a misreported audio-filter complaint looks
+  /// like — the way out must not be "leave the video".
+  void dismissError() {
+    if (_error == null) return;
+    _error = null;
+    notifyListeners();
+  }
 
   /// One URL carrying both tracks (HLS) rather than the usual pair.
   bool get isSingleStream => _single;
@@ -273,7 +341,15 @@ class PlayerEngine extends ChangeNotifier {
     }
     _subs.add(
       player.stream.error.listen((e) {
-        _error = '$label: $e';
+        final String message = e;
+        if (isHarmlessPlayerError(message)) {
+          // Keep the line (Settings · Diagnostics is where it belongs) and
+          // abandon the filter that caused it, so it cannot recur.
+          _levelsAvailable = false;
+          diag.Diagnostics.record('$label track (ignored)', message);
+          return;
+        }
+        _error = '$label: $message';
         diag.Diagnostics.record('$label track', _error);
         notifyListeners();
       }),
@@ -433,13 +509,31 @@ class PlayerEngine extends ChangeNotifier {
   Future<void> _applyStableVolume() async {
     final audio = _audio;
     if (audio == null) return;
+    // On a platform with no filter set this is not a nicety to attempt and
+    // swallow: the attempt itself is what poisoned the player. Skip it.
+    if (!_levelsAvailable) {
+      if (!_stableVolume) await _clearFilter(audio);
+      return;
+    }
     try {
       // `dynaudnorm` with a 200 ms window: fast enough to catch a spoken
       // sentence, slow enough not to pump on music.
       final filter = _stableVolume ? 'dynaudnorm=f=200:g=15' : '';
       await (audio.platform as dynamic).setProperty('af', filter);
     } catch (e) {
+      // Whichever way it failed, stop asking. Playback continues with the
+      // original mix, which is a mix, not a dead player.
+      _levelsAvailable = false;
       diag.Diagnostics.record('stable volume', e);
+    }
+  }
+
+  /// Drop any filter that is set, for the platforms that can hold one.
+  Future<void> _clearFilter(Player audio) async {
+    try {
+      await (audio.platform as dynamic).setProperty('af', '');
+    } catch (_) {
+      // Nothing to undo, or nothing that can be undone. Either way, not fatal.
     }
   }
 
