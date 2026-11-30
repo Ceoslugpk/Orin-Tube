@@ -152,13 +152,8 @@ void main() {
       final queue = DownloadQueue(
         library: library,
         resolve: (id) async => testInfo(),
-        fetch: (
-          info,
-          height,
-          onProgress,
-          isCancelled, {
-          audioQuality = '',
-        }) async {
+        fetch: (info, height, onProgress, isCancelled,
+            {audioQuality = '',}) async {
           seen.add('$height/$audioQuality');
           final v = File('${tmp.path}/v.mp4');
           final a = File('${tmp.path}/a.m4a');

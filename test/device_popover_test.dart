@@ -40,8 +40,7 @@ void main() {
         client: core.InnertubeClient(transport: FakeTransport()),
       ),
     );
-    await tester
-        .pumpWidget(const MaterialApp(home: Scaffold(body: SizedBox())));
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: SizedBox())));
     final context = tester.element(find.byType(Scaffold));
     // Not awaited: the future completes when the popover is dismissed.
     showDevicePopover(context, anchor: const Offset(0, 80));

@@ -5,59 +5,12 @@ import 'package:lt_core/lt_core.dart' as core;
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
-import 'buffer_range.dart' as buffer;
 import 'diagnostics.dart' as diag;
 
 import 'live_edge.dart';
 import 'sponsor_skip.dart';
 
 export 'live_edge.dart' show kLiveEdgeThreshold, isBehindLiveEdgeAt;
-
-/// Whether this platform's libmpv has the audio filter chain Orin asks for.
-///
-/// The Android and iOS libmpv builds that media_kit bundles are compiled without
-/// the lavfi filter set, so `af=dynaudnorm` is not merely ignored there — mpv
-/// logs `Option af: dynaudnorm doesn't exist` at error level. Desktop libmpv
-/// (the system one on Linux, the bundled one on Windows and macOS) has it.
-bool get audioLevelingAvailable =>
-    !kIsWeb &&
-    (defaultTargetPlatform == TargetPlatform.linux ||
-        defaultTargetPlatform == TargetPlatform.macOS ||
-        defaultTargetPlatform == TargetPlatform.windows);
-
-/// mpv's error stream is not a list of playback failures.
-///
-/// It carries everything logged at error level, and one of the things it carries
-/// on a phone is an audio filter that build of libmpv does not have. `0.1.0+29`
-/// turned each of those lines into a full-surface "Cannot play this video" over
-/// a picture that was playing perfectly well — the player looked broken, seek
-/// and fullscreen did nothing anyone could see, and the only offered action was
-/// "Try another client", which retried the same filter and failed the same way.
-///
-/// So: a filter the build lacks is a line in Diagnostics, not a dead player.
-/// Everything else stays fatal, because a dead stream deserves to say so.
-bool isHarmlessPlayerError(String message) {
-  final text = message.toLowerCase();
-  // `af` is the audio filter chain; the property is the only thing Orin sets.
-  if (text.contains('option af')) return true;
-  if (text.contains('audio filter') &&
-      (text.contains("doesn't exist") ||
-          text.contains('does not exist') ||
-          text.contains('not found'))) {
-    return true;
-  }
-  if (text.contains('unknown filter') || text.contains('no such filter')) {
-    return true;
-  }
-  // Some mpv builds drop the "Option af:" prefix and name the filter instead:
-  // "dynaudnorm doesn't exist". Matching the missing filter by name is worth it —
-  // a false negative here is a dead player, which is the bug this exists for.
-  if (text.contains('dynaudnorm') &&
-      (text.contains("doesn't exist") || text.contains('does not exist'))) {
-    return true;
-  }
-  return false;
-}
 
 /// Plays a YouTube video without downloading or muxing it: the video-only and
 /// audio-only DASH streams are opened in two libmpv instances at the same time,
@@ -81,6 +34,10 @@ class PlayerEngine extends ChangeNotifier {
   final Duration driftTolerance;
   static const syncInterval = Duration(seconds: 2);
 
+  /// `auto` | `hardware` | `software` — see [OrinSettings.videoOutput]. The
+  /// watch page pushes the stored choice in before it opens a stream.
+  String _videoOutput = 'auto';
+
   Player? _video;
   Player? _audio;
   VideoController? _controller;
@@ -94,13 +51,8 @@ class PlayerEngine extends ChangeNotifier {
   bool _playing = false;
   bool _completed = false;
 
-  /// How far the download has reached. mpv reports a single "buffered up to
-  /// here" time, so that is what is kept; the arithmetic lives in
-  /// `buffer_range.dart` rather than in the widgets that read it.
-  Duration _bufferedTo = Duration.zero;
-
-  /// True while the player says it is waiting for data.
-  bool _buffering = false;
+  /// When the current stream was opened, for [endedImmediately].
+  DateTime? _openedAt;
   core.Caption? _caption;
   Duration? _sleepRemaining;
   Timer? _sleepTick;
@@ -110,29 +62,71 @@ class PlayerEngine extends ChangeNotifier {
   double _volume = 1;
   String? _error;
 
-  /// Which audio track is open, so the audio-track row can tick it and a switch
-  /// can be undone.
-  core.StreamFormat? _audioFormat;
-
-  /// Even out loud and quiet passages (mpv's `dynaudnorm`). On by default: a
-  /// video mixed for a cinema should not need the volume ridden by hand on a
-  /// phone speaker.
-  bool _stableVolume = true;
-
-  /// Whether asking for a filter is worth attempting. False on Android and iOS
-  /// (their libmpv has no filter set), and false for the rest of the session
-  /// once a platform has refused one — trying again every time a track opens
-  /// would just repeat the same error into the log.
-  bool _levelsAvailable = audioLevelingAvailable;
+  /// mpv's cache state, as it reports it. False until told otherwise.
+  bool _buffering = false;
 
   /// True when playback runs off one URL (an HLS manifest) instead of the
   /// two DASH tracks. Some player responses offer only that.
   bool _single = false;
 
+  /// The picture, as mpv reports it. Zero until the first frame is decoded.
+  ///
+  /// This exists because "audio is playing and the screen is a rectangle" is a
+  /// failure mode that no error stream reports: the audio track opens fine, mpv
+  /// has nothing to say, and the user sees a colour. Watching for a frame and
+  /// saying so is the difference between a bug and a mystery.
+  int _videoWidth = 0;
+  int _videoHeight = 0;
+  bool _videoStalled = false;
+  Timer? _stallTimer;
+
+  /// The video URL currently open, so a stalled picture can be re-opened.
+  String? _lastVideoUrl;
+
+  /// True once the video output has been rebuilt on the CPU path for this
+  /// video. It is a one-shot: if software rendering also produces no frame,
+  /// the answer is a message, not a third attempt.
+  bool _usingSoftwareOutput = false;
+
+  /// How long a video track may take to produce a frame before we call it.
+  static const stallTimeout = Duration(seconds: 6);
+
   final List<StreamSubscription<dynamic>> _subs = [];
 
   VideoController? get controller => _controller;
+
+  /// True once this player has produced a picture for the current video.
+  bool get hasPicture => _videoWidth > 0 && _videoHeight > 0;
+
+  /// True when the video track has produced nothing for [stallTimeout] while
+  /// audio is running. The page turns this into a sentence and a button.
+  bool get videoStalled => _videoStalled;
+
+  /// mpv's own idea of the frame size, for the aspect ratio and for the
+  /// diagnostics line.
+  ({int width, int height})? get frameSize =>
+      hasPicture ? (width: _videoWidth, height: _videoHeight) : null;
+
+  /// True while mpv is filling its cache: the player is alive, but there is
+  /// nothing to show yet. Small surfaces (the mini player) paint a spinner for
+  /// it instead of a frozen frame that looks like a hang.
+  bool get isBuffering => _buffering;
+
   bool get isReady => _ready;
+
+  /// True when this engine has a stream open (it was opened and not closed).
+  ///
+  /// The watch page asks this before deciding whether expanding from the mini
+  /// player has to resolve a stream again — and the answer must be about the
+  /// engine, not about the widget that is painting it.
+  bool get hasStream => _openedAt != null && _info != null;
+
+  /// Seconds of media buffered ahead of the playhead, for the player's buffer
+  /// health chip. media_kit reports the demuxer cache; zero when nothing is open.
+  Duration get bufferAhead {
+    final b = _audio?.state.buffer ?? _video?.state.buffer;
+    return b ?? Duration.zero;
+  }
   bool get isPlaying => _playing;
   Duration get position => _position;
   Duration get duration => _duration;
@@ -167,57 +161,16 @@ class PlayerEngine extends ChangeNotifier {
 
   double get speed => _speed;
   double get volume => _volume;
-
-  /// The audio track in use, and how many the video offers.
-  core.StreamFormat? get audioTrack => _audioFormat;
-  int get audioTrackCount => _info?.audioStreams.length ?? 0;
-  bool get stableVolume => _stableVolume;
-
-  /// False when this platform's player has no audio filters, so the settings
-  /// switch can say "desktop only" instead of pretending to work.
-  bool get levelsAvailable => _levelsAvailable;
-
   String? get error => _error;
-
-  /// Clear a failure the user has decided not to care about.
-  ///
-  /// The card covers the picture and offers one action; if the picture is
-  /// actually fine — which is what a misreported audio-filter complaint looks
-  /// like — the way out must not be "leave the video".
-  void dismissError() {
-    if (_error == null) return;
-    _error = null;
-    notifyListeners();
-  }
 
   /// One URL carrying both tracks (HLS) rather than the usual pair.
   bool get isSingleStream => _single;
   core.StreamInfo? get info => _info;
-
-  /// Sets the stream info without opening a stream, for tests that only need the
-  /// metadata (a lock screen card, a title). Opening a real stream needs libmpv,
-  /// which a unit test does not have.
-  @visibleForTesting
-  void debugSetInfo(core.StreamInfo info) {
-    _info = info;
-    notifyListeners();
-  }
-
   List<core.SponsorSegment> get segments => _segments;
 
   /// True once the audio track reports end-of-stream. The page uses this to
   /// auto-advance; it is reset by the next [open].
   bool get isCompleted => _completed;
-
-  /// The end of the downloaded window.
-  Duration get bufferedTo => _bufferedTo;
-
-  /// Whether the player is waiting for data right now.
-  bool get isBuffering => _buffering;
-
-  /// How far ahead of the playhead the buffer runs — the number the seek bar
-  /// draws and the spinner consults.
-  Duration get bufferedAhead => buffer.bufferedAhead(_position, _bufferedTo);
 
   /// The active subtitle track, if any.
   core.Caption? get caption => _caption;
@@ -226,6 +179,8 @@ class PlayerEngine extends ChangeNotifier {
   Duration? get sleepRemaining => _sleepRemaining;
 
   double get aspectRatio {
+    final size = frameSize;
+    if (size != null) return size.width / size.height;
     final v = _info?.bestVideo;
     final label = v?.qualityLabel ?? '';
     final m = RegExp(r'(\d+)p').firstMatch(label);
@@ -246,36 +201,42 @@ class PlayerEngine extends ChangeNotifier {
     bool audioOnly = false,
     List<core.SponsorSegment> segments = const [],
   }) async {
-    await close();
+    await _endPlayback();
     _info = info;
     _segments = segments;
     _error = null;
     _completed = false;
+    _openedAt = DateTime.now();
     _caption = null;
+    _single = false;
 
     try {
       if (audioFormat == null) {
         throw StateError('stream has no audio track');
       }
 
-      _audioFormat = audioFormat;
-      _audio = Player();
-      await _audio!.open(Media(audioFormat.url), play: false);
-      await _audio!.setVolume(_volume * 100);
-      await _audio!.setRate(_speed);
-      await _applyStableVolume();
+      final audio = _audioPlayer();
+      await audio.setVolume(_volume * 100);
+      await audio.setRate(_speed);
+      await audio.open(Media(audioFormat.url), play: false);
 
       if (!audioOnly) {
-        _video = Player();
-        _controller = VideoController(_video!);
-        await _video!.setVolume(0); // audio comes from the other player
-        await _video!.open(Media(videoFormat.url), play: false);
+        _lastVideoUrl = videoFormat.url;
+        _usingSoftwareOutput = false;
+        final video = _videoPlayer();
+        await video.setVolume(0); // audio comes from the other player
+        await video.setRate(_speed);
+        await video.open(Media(videoFormat.url), play: false);
+        _armStallWatch();
       }
 
-      _wire(_audio!, label: 'audio');
+      _wire(audio, label: 'audio');
 
       final video = _video;
-      if (video != null) _wire(video, label: 'video', clock: false);
+      if (video != null && !audioOnly) {
+        _wire(video, label: 'video', clock: false);
+        _watchPicture(video);
+      }
 
       if (startAt > Duration.zero) await seek(startAt);
       await play();
@@ -285,6 +246,209 @@ class PlayerEngine extends ChangeNotifier {
       notifyListeners();
     } catch (e) {
       _error = '$e';
+      notifyListeners();
+    }
+  }
+
+  /// The audio player, created once and kept.
+  ///
+  /// The old code built a fresh `Player` (and a fresh `VideoController`, which
+  /// owns a libmpv video texture) for every video and disposed the old pair.
+  /// On Linux the *second* texture is the one that comes up empty: the first
+  /// video plays, every video after it paints a flat colour with the audio
+  /// running. One video output for the process, re-opened with new media, is how
+  /// mpv is meant to be driven, and it is what every video app does.
+  Player _audioPlayer() {
+    final existing = _audio;
+    if (existing != null) return existing;
+    return _audio = Player();
+  }
+
+  Player _videoPlayer() {
+    final existing = _video;
+    if (existing != null) return existing;
+    return _createVideoPlayer(software: _softwareOutput);
+  }
+
+  /// Sets how frames reach the window. Takes effect on the next video, because
+  /// the video output is built with the player.
+  void setVideoOutput(String mode) => _videoOutput = mode;
+
+  /// `auto` means software on Linux: the GL interop path there is the one that
+  /// shows a flat colour while the audio plays, and a correct picture beats a
+  /// faster wrong one.
+  bool get _softwareOutput => switch (_videoOutput) {
+        'software' => true,
+        'hardware' => false,
+        _ => !kIsWeb && defaultTargetPlatform == TargetPlatform.linux,
+      };
+
+  Player _createVideoPlayer({required bool software}) {
+    final player = Player();
+    _video = player;
+    // Hardware interop (GL texture sharing) is the fast path and the one that
+    // fails silently: mpv decodes, the texture exists, and the screen shows a
+    // flat colour. `enableHardwareAcceleration: false` makes mpv hand over
+    // frames on the CPU, which costs some efficiency and always draws.
+    _controller = VideoController(
+      player,
+      configuration: VideoControllerConfiguration(
+        enableHardwareAcceleration: !software,
+      ),
+    );
+    return player;
+  }
+
+  /// Watches for the first decoded frame of the current video.
+  void _watchPicture(Player player) {
+    _subs.add(
+      player.stream.videoParams.listen((params) {
+        final w = params.w ?? 0;
+        final h = params.h ?? 0;
+        if (w <= 0 || h <= 0) return;
+        if (_videoWidth == w && _videoHeight == h && !_videoStalled) return;
+        _videoWidth = w;
+        _videoHeight = h;
+        _videoStalled = false;
+        _stallTimer?.cancel();
+        notifyListeners();
+      }),
+    );
+  }
+
+  /// Starts the clock on "does this video track actually produce a picture".
+  void _armStallWatch() {
+    _stallTimer?.cancel();
+    _videoWidth = 0;
+    _videoHeight = 0;
+    _videoStalled = false;
+    _stallTimer = Timer(stallTimeout, () async {
+      if (hasPicture || !_ready) return;
+      diag.Diagnostics.record(
+        'video track',
+        'no frame after ${stallTimeout.inSeconds}s '
+            '(${_info?.videoId ?? '?'} ${_info?.bestVideo?.qualityLabel ?? ''})',
+      );
+      if (!_usingSoftwareOutput) {
+        // One silent retry on the CPU path before telling the user anything:
+        // a broken hardware-interop path is the common cause of "audio plays,
+        // picture is a colour", and it costs one re-open to rule out.
+        _usingSoftwareOutput = true;
+        await _reopenPictureOnCpu();
+        return;
+      }
+      _videoStalled = true;
+      notifyListeners();
+    });
+  }
+
+  /// Swaps only the video track, at the position the audio is already at.
+  ///
+  /// The player used to answer a quality change by re-opening the whole stream —
+  /// which means re-opening the audio too, and a second of silence while both
+  /// tracks re-buffer. The audio player *is* the clock here, so it keeps running
+  /// and the new video track is seeked onto it; the sync loop corrects the last
+  /// few milliseconds.
+  ///
+  /// Returns false when there is nothing to switch to (audio-only playback, or a
+  /// single-track HLS stream).
+  Future<bool> switchVideo(core.StreamFormat format) async {
+    final player = _video;
+    if (player == null || _single) return false;
+    final at = _audio?.state.position ?? _position;
+    try {
+      diag.Diagnostics.record(
+        'quality',
+        'switch to ${format.qualityLabel ?? format.itag} at ${at.inSeconds}s',
+      );
+      await player.open(Media(format.url), play: false);
+      await player.seek(at);
+      // The video player is muted and it was playing before the swap only if the
+      // session is; `play()` here would start a video-only stream at 1× while the
+      // audio is paused.
+      if (_playing) await player.play();
+      _lastVideoUrl = format.url;
+      _videoWidth = 0;
+      _videoHeight = 0;
+      _armStallWatch();
+      notifyListeners();
+      return true;
+    } catch (e) {
+      diag.Diagnostics.record('quality', 'switch failed: $e');
+      return false;
+    }
+  }
+
+  /// Rebuilds the video output without hardware interop and resumes in place.
+  ///
+  /// Only the *video* player is rebuilt; the audio player keeps running, so the
+  /// user hears no gap and the clock does not jump.
+  Future<void> _reopenPictureOnCpu() async {
+    final url = _lastVideoUrl;
+    if (url == null) return;
+    final at = _playing ? (_audio?.state.position ?? _position) : _position;
+    try {
+      await _video?.dispose();
+      final player = _createVideoPlayer(software: true);
+      await player.setVolume(0);
+      await player.setRate(_speed);
+      _watchPicture(player);
+      await player.open(Media(url), play: false);
+      await player.seek(at);
+      if (_playing) await player.play();
+      diag.Diagnostics.record(
+        'video track',
+        're-opened on the CPU output after ${stallTimeout.inSeconds}s '
+            'without a frame',
+      );
+      _armStallWatch();
+      notifyListeners();
+    } catch (e) {
+      _videoStalled = true;
+      diag.Diagnostics.record('video track', 'CPU output failed: $e');
+      notifyListeners();
+    }
+  }
+
+  /// Plays one URL that carries both tracks — an HLS manifest.
+  ///
+  /// Some player responses come back with no DASH URLs at all and only
+  /// `hlsManifestUrl`. mpv understands HLS natively, so instead of failing the
+  /// video we play the manifest: one player, no sync, nothing to mux.
+  Future<void> openSingle(
+    core.StreamInfo info, {
+    required String url,
+    Duration startAt = Duration.zero,
+    bool audioOnly = false,
+    List<core.SponsorSegment> segments = const [],
+  }) async {
+    await _endPlayback();
+    _info = info;
+    _segments = segments;
+    _error = null;
+    _completed = false;
+    _caption = null;
+    _single = true;
+
+    try {
+      // The audio player is not used for a single stream: one manifest carries
+      // both. Stop it so it cannot play over the picture.
+      await _audio?.stop();
+      final player = _videoPlayer();
+      await player.setVolume(_volume * 100);
+      await player.setRate(_speed);
+      _wire(player, label: 'hls');
+      _watchPicture(player);
+      await player.open(Media(url), play: false);
+      _armStallWatch();
+
+      if (startAt > Duration.zero) await seek(startAt);
+      await play();
+      _ready = true;
+      notifyListeners();
+    } catch (e) {
+      _error = '$e';
+      diag.Diagnostics.record('hls open', e);
       notifyListeners();
     }
   }
@@ -316,17 +480,9 @@ class PlayerEngine extends ChangeNotifier {
         }),
       );
       _subs.add(
-        player.stream.buffer.listen((reached) {
-          // "Buffered up to this time". A stream with no seekable cache simply
-          // never advances it, which draws an empty band rather than an error.
-          if (reached == _bufferedTo) return;
-          _bufferedTo = reached;
-          notifyListeners();
-        }),
-      );
-      _subs.add(
-        player.stream.buffering.listen((waiting) {
-          _buffering = waiting;
+        player.stream.buffering.listen((b) {
+          if (_buffering == b) return;
+          _buffering = b;
           notifyListeners();
         }),
       );
@@ -341,15 +497,7 @@ class PlayerEngine extends ChangeNotifier {
     }
     _subs.add(
       player.stream.error.listen((e) {
-        final String message = e;
-        if (isHarmlessPlayerError(message)) {
-          // Keep the line (Settings · Diagnostics is where it belongs) and
-          // abandon the filter that caused it, so it cannot recur.
-          _levelsAvailable = false;
-          diag.Diagnostics.record('$label track (ignored)', message);
-          return;
-        }
-        _error = '$label: $message';
+        _error = '$label: $e';
         diag.Diagnostics.record('$label track', _error);
         notifyListeners();
       }),
@@ -361,45 +509,15 @@ class PlayerEngine extends ChangeNotifier {
   /// Some player responses come back with no DASH URLs at all and only
   /// `hlsManifestUrl`. mpv understand HLS natively, so instead of failing the
   /// video we play the manifest: one player, no sync, nothing to mux.
-  Future<void> openSingle(
-    core.StreamInfo info, {
-    required String url,
-    Duration startAt = Duration.zero,
-    bool audioOnly = false,
-    List<core.SponsorSegment> segments = const [],
-  }) async {
-    await close();
-    _info = info;
-    _segments = segments;
-    _error = null;
-    _completed = false;
-    _caption = null;
-    _single = true;
-
-    try {
-      final player = Player();
-      _video = player;
-      if (!audioOnly) _controller = VideoController(player);
-      await player.setVolume(_volume * 100);
-      await player.setRate(_speed);
-      _audioFormat = null;
-      _wire(player, label: 'hls');
-      await player.open(Media(url), play: false);
-
-      if (startAt > Duration.zero) await seek(startAt);
-      await play();
-      _ready = true;
-      notifyListeners();
-    } catch (e) {
-      _error = '$e';
-      diag.Diagnostics.record('hls open', e);
-      notifyListeners();
-    }
-  }
-
   /// Keep the video player near the audio clock.
   Future<void> _resync() async {
     if (_single) return; // nothing to keep in sync
+    if (_seeking) return; // a seek is already saying where to be
+    final settled = _settledAt;
+    if (settled != null &&
+        DateTime.now().difference(settled) < _settleWindow) {
+      return;
+    }
     final v = _video;
     if (v == null || !_playing) return;
     try {
@@ -451,6 +569,9 @@ class PlayerEngine extends ChangeNotifier {
   }
 
   Future<void> play() async {
+    // Same rule for every caller, not just the button: a play() at EOF restarts
+    // rather than silently doing nothing.
+    if (atEnd && _duration > Duration.zero) await seek(Duration.zero);
     await _audio?.play();
     // Unconditionally, not `if (_playing)`: on the first call -- the one `open`
     // makes -- `_playing` is still false, so guarding on it left the picture
@@ -468,12 +589,79 @@ class PlayerEngine extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> toggle() => _playing ? pause() : play();
+  /// True when the playhead is at (or within half a second of) the end, or the
+  /// stream has reported completion.
+  ///
+  /// This is the state the player used to get stuck in: a video that opened on
+  /// its last second — a resume from history, a `?t=` link, a stream that hit
+  /// EOF early — left `play()` doing nothing at all, because mpv at EOF has no
+  /// frame to resume. Every control then looked dead: play did nothing, seeking
+  /// right did nothing, and the picture was black. "Restart from the beginning"
+  /// is the only sane meaning of *play* at EOF.
+  /// Did the stream report its end within a few seconds of opening?
+  ///
+  /// A three-minute video cannot finish three seconds after it starts. When it
+  /// does, the *player* failed — no audio output device is the usual cause, and
+  /// mpv answers that by ending the stream at once. Treating that as "watched to
+  /// the end" is what turns a device problem into a broken app: the picture stops
+  /// on a black frame, playing again does nothing, and the autoplay chain starts
+  /// counting down to the next video, which ends the same way.
+  bool get endedImmediately {
+    final opened = _openedAt;
+    if (opened == null || !_completed) return false;
+    final elapsed = DateTime.now().difference(opened);
+    return elapsed < const Duration(seconds: 3) &&
+        _duration > const Duration(seconds: 30);
+  }
+
+  bool get atEnd {
+    if (_completed) return true;
+    if (_duration <= Duration.zero) return false;
+    return _position >= _duration - const Duration(milliseconds: 500);
+  }
+
+  Future<void> toggle() async {
+    if (!_playing && atEnd) {
+      // Play from the end means "watch it again", not "sit there".
+      await seek(Duration.zero);
+      await play();
+      return;
+    }
+    return _playing ? pause() : play();
+  }
+
+  /// True while a seek is being applied to both players.
+  ///
+  /// The sync loop used to keep running during a seek: it saw the audio land
+  /// first, decided the video was behind by more than the tolerance, and seeked
+  /// the video *again* — then again on the next tick. On a long seek that is a
+  /// burst of video re-opens, which is exactly the "picture breaks up and half
+  /// the video is skipped" report. Nothing corrects the drift faster than the
+  /// seek that is already in flight.
+  bool _seeking = false;
+
+  /// A short quiet window after a seek, before drift correction resumes.
+  ///
+  /// mpv needs a moment to decode from the new position; measuring drift inside
+  /// that window measures the seek, not the sync.
+  DateTime? _settledAt;
+
+  static const _settleWindow = Duration(milliseconds: 600);
 
   Future<void> seek(Duration to) async {
-    await _audio?.seek(to);
-    await _video?.seek(to);
+    _seeking = true;
+    try {
+      await _audio?.seek(to);
+      await _video?.seek(to);
+    } finally {
+      _seeking = false;
+      _settledAt = DateTime.now();
+    }
     _position = to;
+    // Seeking is an explicit "I want to be here", so the completed flag has to
+    // clear — otherwise a single backwards seek after the end leaves the player
+    // convinced it is finished and the autoplay card stays up.
+    _completed = false;
     notifyListeners();
   }
 
@@ -493,97 +681,30 @@ class PlayerEngine extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Even out the mix, or stop doing that.
+  /// Background playback: keep the audio running, let the picture go.
   ///
-  /// media_kit exposes no filter API, but mpv does, so this sets the `af`
-  /// property through the platform player. It is the one place in the engine
-  /// that reaches under the wrapper, hence the guard: on a platform where the
-  /// property cannot be set, playback continues with the original mix rather
-  /// than failing.
-  Future<void> setStableVolume(bool on) async {
-    _stableVolume = on;
-    await _applyStableVolume();
-    notifyListeners();
-  }
-
-  Future<void> _applyStableVolume() async {
-    final audio = _audio;
-    if (audio == null) return;
-    // On a platform with no filter set this is not a nicety to attempt and
-    // swallow: the attempt itself is what poisoned the player. Skip it.
-    if (!_levelsAvailable) {
-      if (!_stableVolume) await _clearFilter(audio);
-      return;
-    }
-    try {
-      // `dynaudnorm` with a 200 ms window: fast enough to catch a spoken
-      // sentence, slow enough not to pump on music.
-      final filter = _stableVolume ? 'dynaudnorm=f=200:g=15' : '';
-      await (audio.platform as dynamic).setProperty('af', filter);
-    } catch (e) {
-      // Whichever way it failed, stop asking. Playback continues with the
-      // original mix, which is a mix, not a dead player.
-      _levelsAvailable = false;
-      diag.Diagnostics.record('stable volume', e);
-    }
-  }
-
-  /// Drop any filter that is set, for the platforms that can hold one.
-  Future<void> _clearFilter(Player audio) async {
-    try {
-      await (audio.platform as dynamic).setProperty('af', '');
-    } catch (_) {
-      // Nothing to undo, or nothing that can be undone. Either way, not fatal.
-    }
-  }
-
-  /// Switch to another audio track without losing the place.
-  ///
-  /// Orin plays the audio track in its own player, so "switching language" is
-  /// opening the other URL at the same position — no muxing, no gap beyond the
-  /// time it takes the new track to start.
-  Future<void> switchAudio(core.StreamFormat format) async {
-    final old = _audio;
-    if (old == null) return;
-    final at = _position;
-    final wasPlaying = _playing;
-    try {
-      final next = Player();
-      await next.setVolume(_volume * 100);
-      await next.setRate(_speed);
-      await next.open(Media(format.url), play: false);
-      _wire(next, label: 'audio');
-      _audio = next;
-      _audioFormat = format;
-      await _applyStableVolume();
-      if (at > Duration.zero) await next.seek(at);
-      if (wasPlaying) await next.play();
-      await old.dispose();
-    } catch (e) {
-      _error = '$e';
-      diag.Diagnostics.record('audio switch', e);
-    }
-    notifyListeners();
-  }
-
-  /// Background playback: drop the video renderer, keep audio running.
+  /// This used to dispose the video `Player` and build a new one when the user
+  /// came back, which is the same texture churn that broke the second video.
+  /// The player stays; only its media stops.
   Future<void> setAudioOnly(bool audioOnly) async {
     if (_audio == null) return;
     final at = _position;
     final wasPlaying = _playing;
     if (audioOnly) {
-      await _video?.dispose();
-      _video = null;
-      _controller = null;
-    } else if (_info != null) {
-      final fmt = _info!.bestVideo;
+      await _video?.stop();
+      _stallTimer?.cancel();
+      _videoWidth = 0;
+      _videoHeight = 0;
+      _videoStalled = false;
+    } else {
+      final fmt = _info?.bestVideo;
       if (fmt != null) {
-        _video = Player();
-        _controller = VideoController(_video!);
-        await _video!.setVolume(0);
-        await _video!.open(Media(fmt.url), play: false);
-        await _video!.seek(at);
-        if (wasPlaying) await _video!.play();
+        final video = _videoPlayer();
+        await video.setVolume(0);
+        await video.open(Media(fmt.url), play: false);
+        await video.seek(at);
+        if (wasPlaying) await video.play();
+        _armStallWatch();
       }
     }
     notifyListeners();
@@ -639,37 +760,57 @@ class PlayerEngine extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Stops playback and forgets the video, but **keeps the players**.
+  ///
+  /// Playback is a service, not a per-page object: one audio player and one
+  /// video player for the life of the process. Everything that used to dispose
+  /// them here (leaving the watch page, opening the next video) is what made the
+  /// second video come up with no picture.
   Future<void> close() async {
+    await _endPlayback();
+    await _audio?.stop();
+    await _video?.stop();
+    _info = null;
+    notifyListeners();
+  }
+
+  /// The per-video half of [close]: timers, listeners, clocks.
+  Future<void> _endPlayback() async {
     _sync?.cancel();
     _sync = null;
+    _stallTimer?.cancel();
+    _stallTimer = null;
     for (final s in _subs) {
       await s.cancel();
     }
     _subs.clear();
-    await _video?.dispose();
-    await _audio?.dispose();
-    _video = null;
-    _audio = null;
-    _controller = null;
-    _audioFormat = null;
     _single = false;
     _ready = false;
     _playing = false;
     _position = Duration.zero;
     _duration = Duration.zero;
+    _videoWidth = 0;
+    _videoHeight = 0;
+    _videoStalled = false;
+    _usingSoftwareOutput = false;
+    _lastVideoUrl = null;
     _skipped.clear();
-    notifyListeners();
   }
 
   @override
   void dispose() {
     _sync?.cancel();
     _sleepTick?.cancel();
+    _stallTimer?.cancel();
     for (final s in _subs) {
       s.cancel();
     }
+    _subs.clear();
     _video?.dispose();
     _audio?.dispose();
+    _video = null;
+    _audio = null;
+    _controller = null;
     super.dispose();
   }
 }

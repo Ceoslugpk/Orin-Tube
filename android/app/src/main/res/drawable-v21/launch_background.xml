@@ -1,14 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The window the OS shows before Flutter's first frame.
-     It used to be `@android:color/white` with nothing on it, which is what a
-     cold start looked like: a white rectangle, then the app. It is now the
-     brand background with the mark in the middle, so the hand-over to the
-     animated splash is the same picture continuing rather than a cut. -->
+<!-- Modify this file to customize your launch splash screen -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@color/orin_bg0" />
-    <item>
+    <item android:drawable="?android:colorBackground" />
+
+    <!-- You can insert your own image assets here -->
+    <!-- <item>
         <bitmap
             android:gravity="center"
-            android:src="@drawable/orin_splash_logo" />
-    </item>
+            android:src="@mipmap/launch_image" />
+    </item> -->
 </layer-list>

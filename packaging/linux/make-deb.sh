@@ -29,6 +29,19 @@ if [ ! -x "$BUNDLE/orintube" ]; then
   exit 1
 fi
 
+# The payload has to be the payload this release claims — the same check the RPM
+# spec makes, for the same reason: a package built from a stale bundle installs
+# cleanly and changes nothing, and "I installed it and nothing is different" is
+# indistinguishable from a broken fix until someone looks at the version.
+STAMP="$(cat "$BUNDLE/build-info" 2>/dev/null || echo '<missing>')"
+EXPECTED="$(echo "$VERSION" | sed 's/-/+/')"
+if [ "$STAMP" != "$EXPECTED" ]; then
+  echo "ERROR: bundle is $STAMP, this .deb claims $EXPECTED." >&2
+  echo "       Run packaging/linux/make-bundle.sh first (it stamps the bundle)." >&2
+  exit 1
+fi
+echo "packaging bundle $STAMP"
+
 rm -rf "$STAGE"
 mkdir -p "$STAGE/DEBIAN" \
          "$STAGE/usr/lib/orin-tube" \
@@ -74,7 +87,10 @@ cp "$ROOT/packaging/debian/postinst" "$ROOT/packaging/debian/postrm" "$STAGE/DEB
 chmod 0755 "$STAGE/DEBIAN/postinst" "$STAGE/DEBIAN/postrm"
 
 # 6 · permissions: root-owned, no symlinks pointing outside the package
-chown -R 0:0 "$STAGE"
+# Ownership inside the archive comes from `dpkg-deb --root-owner-group`; this
+# chown is only for the staging tree, so an unprivileged build host must not fail
+# here (it cannot chown to root without being root, and does not need to).
+chown -R 0:0 "$STAGE" 2>/dev/null || true
 find "$STAGE" -type d -exec chmod 0755 {} +
 find "$STAGE" -type f -exec chmod 0644 {} +
 chmod 0755 "$STAGE/usr/lib/orin-tube/orintube" "$STAGE/usr/bin/orin-tube"

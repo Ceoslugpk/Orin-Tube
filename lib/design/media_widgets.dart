@@ -4,8 +4,8 @@ import '../data/models.dart';
 import 'orin_glass.dart';
 import 'orin_icon.dart';
 import 'orin_icons.dart';
+import 'skeleton.dart';
 import 'tokens.dart';
-import '../features/home/feed_preview_host.dart';
 
 /// 16:9 artwork: real thumbnail when the network gives us one, Orin gradient art
 /// when it does not (offline, blocked host, or a surface like RSS that has no
@@ -33,29 +33,38 @@ class VideoThumb extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
+            // One neutral grey, the same for every card: see `Video.art`.
             DecoratedBox(decoration: BoxDecoration(gradient: video.art)),
             if (video.thumbnail.isNotEmpty)
               Image.network(
                 video.thumbnail,
                 fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                loadingBuilder: (context, child, progress) =>
-                    progress == null ? child : const SizedBox.shrink(),
+                // The wait is a shimmer in the same grey, not a second shade of
+                // it. Three different placeholders used to meet on one screen —
+                // the gradient here, `SkeletonBox` in the rails, and the black
+                // behind them — so a feed arriving looked like three different
+                // apps loading.
+                loadingBuilder: (context, child, progress) => progress == null
+                    ? child
+                    : SkeletonBox(radius: radius),
               ),
-            // motif — a big soft ring, so gradient artwork never looks like a
-            // flat fill
-            Positioned(
-              left: -30,
-              top: -40,
-              child: Container(
-                width: 130,
-                height: 130,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: OrinColor.fillStrong, width: 1.2),
+            // The ring is a motif for artwork that is standing in for a picture
+            // that is not coming. Over a thumbnail that is merely late it was
+            // decoration on top of the content.
+            if (video.thumbnail.isEmpty)
+              Positioned(
+                left: -30,
+                top: -40,
+                child: Container(
+                  width: 130,
+                  height: 130,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: OrinColor.fillStrong, width: 1.2),
+                  ),
                 ),
               ),
-            ),
             if (showDuration && (video.duration.isNotEmpty || video.isLive))
               Positioned(
                 right: 8,
@@ -190,18 +199,15 @@ class VideoCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // The preview wrapper sits outside the thumb so a card can play a
-          // silent preview without VideoThumb knowing what a player is.
-          FeedPreviewHost(
-            videoId: video.id,
-            isLive: video.isLive,
-            child: VideoThumb(video: video),
-          ),
+          VideoThumb(video: video),
           const SizedBox(height: OrinSpace.x3 - 2),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ChannelDot(name: video.channel, thumbnail: ''),
+              ChannelDot(
+                name: video.channel,
+                thumbnail: video.resolvedAvatar,
+              ),
               const SizedBox(width: OrinSpace.x3 - 2),
               Expanded(
                 child: Column(
@@ -299,21 +305,31 @@ class VideoGrid extends StatelessWidget {
     required this.videos,
     required this.onTap,
     this.onQueue,
+    this.onMenu,
     this.padding = const EdgeInsets.symmetric(horizontal: OrinSpace.x4),
   });
 
   final List<Video> videos;
   final ValueChanged<Video> onTap;
   final ValueChanged<Video>? onQueue;
+
+  /// The card's overflow action — "remove from Saved", in the Library.
+  final ValueChanged<Video>? onMenu;
   final EdgeInsets padding;
 
   /// Space under the 16:9 thumbnail: 2 title lines, the meta line, the gap.
+  ///
+  /// Text, so it scales. A fixed 72 dp was correct at 100 % and clipped the title
+  /// off the bottom of every card the moment someone raised the system font size
+  /// — the "content is lost when text is enlarged" failure of WCAG 1.4.4, and the
+  /// one an overflow stripe in debug mode is warning you about.
   static const _metaHeight = 72.0;
   static const _gap = 20.0;
 
   @override
   Widget build(BuildContext context) {
     final queue = onQueue;
+    final menu = onMenu;
     return SliverPadding(
       padding: padding,
       sliver: SliverLayoutBuilder(
@@ -322,12 +338,16 @@ class VideoGrid extends StatelessWidget {
           final columns = videoGridColumns(width);
           final cell =
               ((width - _gap * (columns - 1)) / columns).clamp(1.0, width);
+          final scale = MediaQuery.textScalerOf(context).scale(1.0);
+          // 52 dp of text (two title lines and the meta line) plus a 20 dp gap;
+          // the whole block grows linearly with the text scale.
+          final meta = 52 * scale.clamp(1.0, 2.2) + (_metaHeight - 52);
           return SliverGrid(
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: columns,
               mainAxisSpacing: _gap,
               crossAxisSpacing: _gap,
-              mainAxisExtent: cell * 9 / 16 + _metaHeight,
+              mainAxisExtent: cell * 9 / 16 + meta,
             ),
             delegate: SliverChildBuilderDelegate(
               (context, i) {
@@ -336,6 +356,7 @@ class VideoGrid extends StatelessWidget {
                   video: v,
                   onTap: () => onTap(v),
                   onQueue: queue == null ? null : () => queue(v),
+                  onMenu: menu == null ? null : () => menu(v),
                 );
               },
               childCount: videos.length,

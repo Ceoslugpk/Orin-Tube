@@ -6,6 +6,7 @@ import '../../design/orin_glass.dart';
 import '../../design/orin_icon.dart';
 import '../../design/orin_icons.dart';
 import '../../design/tokens.dart';
+import '../../design/orin_overlays.dart';
 
 /// Settings → Diagnostics.
 ///
@@ -47,9 +48,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       ClipboardData(text: Diagnostics.report(checks: _checks)),
     );
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Report copied — paste it anywhere')),
-    );
+    showOrinToast(context, 'Report copied — paste it anywhere');
   }
 
   @override

@@ -81,9 +81,67 @@ class DownloadQueue extends ChangeNotifier {
   Timer? _tick;
   final Set<String> _cancelled = {};
 
+  /// When the current transfer last reported bytes, and how many, so a speed and
+  /// an ETA can be measured instead of guessed.
+  DateTime _sampleAt = DateTime.fromMillisecondsSinceEpoch(0);
+  int? _sampleBytes;
+  double? _speed;
+
   /// The video id currently being transferred, `null` when idle.
   String? get activeId => _active;
   bool get isPaused => _paused;
+
+  /// Is a transfer in flight right now? This is the question a cancel button
+  /// answers "yes" to, and the only state where cancelling loses real work.
+  bool get isTransferring => _active != null;
+
+  /// The row for [videoId], in whatever state it is in.
+  DownloadEntry? entryOf(String videoId) =>
+      library.downloads.where((d) => d.videoId == videoId).firstOrNull;
+
+  /// Every item that has not finished: the running one plus the ones waiting.
+  /// Failed rows are not "in progress" — they need a retry, not a wait.
+  int get inFlightCount => library.downloads
+      .where((d) => d.state == 'running' || d.state == 'queued')
+      .length;
+
+  /// Bytes per second of the running transfer, from two progress samples.
+  ///
+  /// `null` until there are two: a speed derived from a single sample is a
+  /// guess, and a queue that shows `0 B/s` on a healthy download looks hung.
+  double? get activeSpeed => _speed;
+
+  /// Time left on the running transfer, from the same samples.
+  Duration? get activeEta {
+    final speed = _speed;
+    final entry = activeId == null ? null : entryOf(activeId!);
+    if (speed == null || speed <= 0 || entry == null) return null;
+    if (entry.totalBytes <= 0) return null;
+    final left = entry.totalBytes - entry.receivedBytes;
+    if (left <= 0) return Duration.zero;
+    return Duration(seconds: (left / speed).ceil());
+  }
+
+  /// Records a progress sample and keeps the speed window fresh.
+  void _sample(int received) {
+    final now = DateTime.now();
+    final last = _sampleBytes;
+    if (last != null) {
+      final ms = now.difference(_sampleAt).inMilliseconds;
+      // A window shorter than a quarter second divides by a number small
+      // enough to make the reading jump; a longer one is already smoothed by
+      // the byte count itself.
+      if (ms >= 250) {
+        final delta = received - last;
+        if (delta >= 0) _speed = delta * 1000 / ms;
+        _sampleBytes = received;
+        _sampleAt = now;
+      }
+    } else {
+      _sampleBytes = received;
+      _sampleAt = now;
+    }
+  }
 
   List<DownloadEntry> get pending =>
       library.downloads.where((d) => !d.isDone && d.state != 'failed').toList();
@@ -202,13 +260,29 @@ class DownloadQueue extends ChangeNotifier {
     unawaited(_pump());
   }
 
-  /// Cancels the active transfer (the partial `.part` file is deleted by the
-  /// downloader on the next cancel check) or drops a queued one.
-  void cancel(String videoId) {
-    _cancelled.add(videoId);
-    final entry =
-        library.downloads.where((d) => d.videoId == videoId).firstOrNull;
-    if (entry == null) return;
+  /// Stops one item, for good.
+  ///
+  /// If it is the transfer in flight, the downloader is told to abort at its
+  /// next chunk (it checks between chunks, so this is prompt, not instant), its
+  /// `.part` file is deleted and the row is removed. If it is only waiting, the
+  /// row goes immediately.
+  ///
+  /// This is the method behind every cancel button in the app — the one on the
+  /// player's download pill, the one in the download status sheet, and the one
+  /// in the library. Before round 21 it existed but nothing reachable from the
+  /// player called it while a download was running, which is why "there is no
+  /// way to cancel" was a fair description of the app.
+  ///
+  /// Returns `true` when the item was mid-transfer (real work was interrupted),
+  /// `false` when it was only queued or already gone.
+  bool cancel(String videoId) {
+    final entry = entryOf(videoId);
+    final inFlight = _active == videoId;
+    // Only the active item needs the flag: the pump checks it between chunks.
+    // Setting it for a queued row used to leave a permanent entry in the set.
+    if (inFlight) _cancelled.add(videoId);
+    if (entry == null) return inFlight;
+
     library.removeDownload(videoId);
     for (final path in [entry.videoPath, entry.audioPath]) {
       if (path.isEmpty) continue;
@@ -220,6 +294,16 @@ class DownloadQueue extends ChangeNotifier {
       } catch (_) {}
     }
     notifyListeners();
+    return inFlight;
+  }
+
+  /// Puts a cancelled item back at the end of the queue, at the quality it was
+  /// asked for. This is what makes the undo on the cancel toast honest: the
+  /// row is gone, but nothing about *what* was asked for was lost.
+  void restore(DownloadEntry entry) {
+    _cancelled.remove(entry.videoId);
+    library.upsertDownload(entry.copyWith(state: 'queued'));
+    unawaited(_pump());
   }
 
   /// Re-queues a failed entry without changing its recorded size.
@@ -305,26 +389,25 @@ class DownloadQueue extends ChangeNotifier {
       notifyListeners();
     }
     _active = entry.videoId;
+    _speed = null;
+    _sampleBytes = null;
     notifyListeners();
 
-    void mark(String state, {int received = 0, int total = 0}) {
+    // Every state change is a copy of the row, not a fresh row: a fresh one
+    // forgets the quality this item was asked for.
+    void mark(String state, {int? received, int? total}) {
+      if (received != null) _sample(received);
       library.upsertDownload(
-        DownloadEntry(
-          videoId: entry.videoId,
-          title: entry.title,
-          channel: entry.channel,
-          videoPath: state == 'done' ? entry.videoPath : '',
-          audioPath: state == 'done' ? entry.audioPath : '',
-          container: entry.container,
+        entry.copyWith(
           state: state,
           receivedBytes: received,
           totalBytes: total,
-          thumbnail: entry.thumbnail,
         ),
       );
     }
 
     if (_cancelled.contains(entry.videoId)) {
+      _cancelled.remove(entry.videoId);
       library.removeDownload(entry.videoId);
       return;
     }
@@ -346,7 +429,8 @@ class DownloadQueue extends ChangeNotifier {
 
       // `running` again with the real title: a queued row may only have known the
       // id when it was added from a playlist grid.
-      mark('running');
+      entry = entry.copyWith(title: info.title, channel: info.author);
+      library.upsertDownload(entry.copyWith(state: 'running'));
 
       final (video, audio) = await _fetch(
         info,
@@ -395,16 +479,15 @@ class DownloadQueue extends ChangeNotifier {
       }
 
       library.upsertDownload(
-        DownloadEntry(
-          videoId: entry.videoId,
-          title: info.title,
-          channel: info.author,
+        entry.copyWith(
+          state: 'done',
           videoPath: video.path,
           audioPath: audio.path,
           container: video.path.split('.').last,
-          state: 'done',
           receivedBytes: total,
           totalBytes: total,
+          title: info.title,
+          channel: info.author,
           thumbnail: thumbUrl,
           thumbnailPath: thumb?.path ?? '',
           durationSeconds: info.durationSeconds,
@@ -423,22 +506,32 @@ class DownloadQueue extends ChangeNotifier {
           ],
         ),
       );
+    } on core.DownloadCancelled {
+      // The downloader answers "stop" for two different reasons, and they must
+      // not be filed the same way. Cancelled means the row is gone; paused means
+      // it goes back in the queue where it left off (the `.part` file survives,
+      // so resuming continues the bytes rather than starting over). Before this
+      // branch both landed in the catch below and a paused download appeared on
+      // the downloads page as *failed* — the one message that is not true.
+      if (_cancelled.contains(entry.videoId)) {
+        library.removeDownload(entry.videoId);
+      } else {
+        debugPrint('download queue: ${entry.videoId} paused mid-transfer');
+        // The latest row, not the copy this run started with: the progress
+        // written by the last tick is the number the user should see when the
+        // queue resumes.
+        final live = entryOf(entry.videoId) ?? entry;
+        library.upsertDownload(live.copyWith(state: 'queued'));
+      }
     } catch (e) {
       debugPrint('download queue: ${entry.videoId} failed ($e)');
       library.upsertDownload(
-        DownloadEntry(
-          videoId: entry.videoId,
-          title: entry.title,
-          channel: entry.channel,
-          videoPath: '',
-          audioPath: '',
-          container: entry.container,
-          state: 'failed',
-          thumbnail: entry.thumbnail,
-        ),
+        entry.copyWith(state: 'failed', videoPath: '', audioPath: ''),
       );
     } finally {
+      _cancelled.remove(entry.videoId);
       _active = null;
+      _speed = null;
       notifyListeners();
     }
   }

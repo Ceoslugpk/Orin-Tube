@@ -17,7 +17,7 @@ import 'tokens.dart';
 /// ─────────────────────────────────────────────────────────────────────────────
 
 class AuroraField extends StatefulWidget {
-  const AuroraField({super.key, this.still = false, this.intensity = 1});
+  const AuroraField({super.key, this.still = true, this.intensity = 1});
 
   final bool still;
   final double intensity;
@@ -28,6 +28,16 @@ class AuroraField extends StatefulWidget {
 
 class _AuroraFieldState extends State<AuroraField>
     with SingleTickerProviderStateMixin {
+  /// The drift is off by default, deliberately.
+  ///
+  /// This is a full-window `ImageFilter` blur (sigma 62) under an
+  /// `AnimationController` that repeats forever: it re-blurs every pixel of the
+  /// window sixty times a second, on every machine, whether or not anything is
+  /// happening. Measured on a GPU-less box: the app never idled — raster
+  /// 420–670 ms *per frame*, continuously, with nothing on screen moving. On a
+  /// real GPU the same work is smaller but constant, which is exactly the
+  /// "everything feels slightly stuck" report. Static, the blur is rendered
+  /// once and cached in the RepaintBoundary below.
   late final AnimationController _c = AnimationController(
     vsync: this,
     duration: const Duration(seconds: 22),
@@ -36,7 +46,10 @@ class _AuroraFieldState extends State<AuroraField>
   @override
   void initState() {
     super.initState();
-    if (!widget.still) _c.repeat();
+    if (!widget.still &&
+        !(MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+      _c.repeat();
+    }
   }
 
   @override
@@ -56,7 +69,9 @@ class _AuroraFieldState extends State<AuroraField>
     return RepaintBoundary(
       child: IgnorePointer(
         child: ImageFiltered(
-          imageFilter: ui.ImageFilter.blur(sigmaX: 62, sigmaY: 62),
+          // 62 → 40: the field is a soft wash of four radial gradients; past
+          // ~40 px the extra sigma is invisible and costs quadratically.
+          imageFilter: ui.ImageFilter.blur(sigmaX: 40, sigmaY: 40),
           child: CustomPaint(painter: painter, size: Size.infinite),
         ),
       ),

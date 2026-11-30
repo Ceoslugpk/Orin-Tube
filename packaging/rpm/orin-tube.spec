@@ -1,6 +1,6 @@
 Name:           orin-tube
 Version:        0.1.0
-Release:        31%{?dist}
+Release:        34%{?dist}
 Summary:        Private, libre YouTube client — no account, no tracking
 
 License:        GPL-3.0-or-later
@@ -36,6 +36,19 @@ ExclusiveArch:  x86_64
 # will also list libmpv.so.2()(64bit). Stated explicitly because that is the one
 # dependency whose absence turns the player into a black rectangle.
 Requires:       mpv-libs
+
+# The startup reminder is translated into the twenty most-spoken languages, and
+# Orin ships no fonts — the platform's are used. CJK and Arabic are covered by
+# what a desktop already has; Devanagari, Bengali, Telugu and Tamil often are
+# not, and a script with no glyphs renders as empty boxes. Recommended rather
+# than required: the app is fully usable without them, and on a system that has
+# its own Indic fonts these are simply never pulled in.
+Recommends:     google-noto-sans-devanagari-fonts
+Recommends:     google-noto-sans-bengali-fonts
+Recommends:     google-noto-sans-telugu-fonts
+Recommends:     google-noto-sans-tamil-fonts
+Recommends:     google-noto-sans-arabic-fonts
+Recommends:     google-noto-sans-cjk-fonts
 # sqlite3 is bundled, not required: the Dart package ships libsqlite3.so as a
 # native asset inside the bundle, so the browser-cookie import works on a machine
 # with no sqlite runtime installed.
@@ -66,6 +79,25 @@ that resumes and honours a metered connection; and a keyboard-first desktop UI.
 mkdir -p bundle
 tar xzf %{SOURCE0} -C bundle
 cp %{SOURCE5} %{SOURCE6} .
+
+# The payload has to be the payload this release claims.
+#
+# This check exists because it was needed: for a dozen releases the RPM was
+# built from a %{SOURCE0} tarball that nobody had regenerated, so every RPM
+# shipped the same months-old binary while the .deb - which packages the live
+# build directory - was current. The result was the worst kind of bug report:
+# "I installed it and nothing changed", which is true and looks like a lie.
+# make-bundle.sh writes build-info (e.g. `0.1.0+17`) into the bundle, and the
+# build stops here if it does not match %%{version}+%%{release}.
+BUILDINFO="$(cat bundle/build-info 2>/dev/null || echo '<missing>')"
+EXPECTED="%{version}+%{release}"
+if [ "$BUILDINFO" != "$EXPECTED" ]; then
+  echo "ERROR: bundle is $BUILDINFO, this release is $EXPECTED." >&2
+  echo "       The tarball in SOURCES is stale: rerun" >&2
+  echo "       packaging/linux/make-bundle.sh %{version}" >&2
+  exit 1
+fi
+echo "bundle build: $BUILDINFO" 
 
 %build
 # Nothing to build. The tarball is the output of `flutter build linux --release`;
@@ -122,55 +154,102 @@ install -m 0644 %{SOURCE4} %{buildroot}%{_datadir}/icons/hicolor/512x512/apps/de
 %{_datadir}/icons/hicolor/512x512/apps/dev.orin.orintube.png
 
 %changelog
-* Mon Nov 30 2026 Orin Tube <noreply@orin.dev> - 0.1.0-31
-- The desktop sidebar is back. Round 26 folded Subscriptions, History, Saved and
-  Downloads into the Library tab and cut the rail to four bare words centred in a
-  900 px column; the brand moved out of the rail into the page header and every
-  hint line was dropped. The rail is again a panel that fills its column: the
-  brand at the top, ten rows with a hint under each label (Home/For you,
-  History/What you watched, Downloads/Offline, Saved/Watch later, Settings/
-  Everything else), dividers between the browse rows and the rest, and Collapse
-  to a 74 px icon-only rail. The Library's sections are addressable from the rail
-  again, so History, Downloads and Saved each get their own row and the row that
-  is lit matches the section on screen. The page header now says the page's name
-  on desktop, since the brand is in the rail.
-
-* Mon Nov 30 2026 Orin Tube <noreply@orin.dev> - 0.1.0-30
-- The player works on a phone again. Stable volume sets mpv's `af` to
-  `dynaudnorm`; desktop libmpv has that filter, the Android and iOS libmpv builds
-  media_kit bundles do not, so the request came back as an error-stream line
-  ("Option af: dynaudnorm doesn't exist") — and the error handler turned every
-  error-stream line into "Cannot play this video", over a picture that was
-  playing. The filter is now only requested where it exists, a missing filter is
-  a Diagnostics line rather than a dead player, and the card has a way out that
-  is not "try another client". No change for this package's libmpv, which has
-  the filter: the desktop behaviour is untouched.
-
-* Sun Nov 29 2026 Orin Tube <noreply@orin.dev> - 0.1.0-29
-- The Android build compiles again. `0.1.0+27` failed 46 seconds into
-  `:app:compileDebugKotlin`: the media notification called
-  `setSemanticAction(Notification.Action.SEMANTIC_ACTION_PLAY)`, and that constant
-  does not exist at any API level — `Notification.Action` carries the messaging
-  semantics (REPLY, MARK_AS_READ, DELETE, MUTE, CALL), never transport. The call
-  is gone; transport semantics come from the session's PlaybackState, which was
-  already being published. The compact view no longer points at buttons that do
-  not exist, and the status-bar icon is a real silhouette instead of the launcher
-  disc.
-- The brand exists on every platform: one transparent mark, generated by
-  `tool/make_icons.py` into the Android legacy/adaptive/monochrome sets, 16 iOS
-  icons (opaque — the App Store rejects alpha), the macOS squircle, the Windows
-  .ico and the Linux hicolor set. The desktop entries here ship the 256 and 512 px
-  renders of it.
-- The app has a splash. `main()` used to wait for the library behind a white
-  launch window, so a cold start was a white rectangle and then the app. It is now
-  the brand background from the first frame, an animated mark, and the boot behind
-  it — floored at 900 ms, skipped entirely when the platform asks for reduced
-  motion.
-- Player: the round-27 spec is implemented — gestures, rotation, the mini player,
-  background audio with media controls and audio focus.
-- New: `tool/check_kotlin.sh` (compiles the Kotlin against a real `android.jar`),
-  `tool/check_android_res.py` (every resource reference), `tool/restore.sh`.
-
+* Sun Nov 29 2026 Orin Tube <noreply@orin.dev> - 0.1.0-34
+- The mobile player, built on the recovered R25 tree. This release is the
+  `r25` branch: round 25 restored verbatim, then round 33 and round 34 on top.
+  It is *not* the old 0.1.0+31 line and does not contain its Library or sidebar
+  work.
+- Background audio (Android). A foreground service of the mediaPlayback type with
+  a platform MediaSession: the media card, the lock-screen controls, a headset's
+  buttons, audio focus in all four cases (a call pauses, a notification ducks,
+  focus back resumes), the pause when headphones are unplugged, and a partial
+  wake lock held while playing so a locked screen cannot starve the decoder. The
+  card is posted when the app is backgrounded, and Android 13's notification
+  permission is asked for at that moment rather than at launch.
+- Pinch on the picture: out to go fullscreen, in to drop to the mini player. And
+  touch lock, so a phone in a pocket cannot seek twenty minutes or turn the
+  volume to nothing.
+- Fullscreen when the phone turns (off by default, because a phone held sideways
+  to read a feed should not hand over the screen).
+- Quality: a 720p ceiling on metered connections, one ordered policy shared by
+  the watch page and the mini player, and an exact pick — 1080p in the menu now
+  plays 1080p or says it cannot, instead of quietly playing 720p.
+- A stale googlevideo link is retried with a freshly resolved stream before the
+  error card is drawn, once per surface, with "Reconnecting with a fresh link".
+- The desktop title bar is the system's again; the app no longer draws a second
+  header under it. One grey placeholder for every thumbnail, and the ring only
+  when there is no picture coming.
+* Sat Nov 28 2026 Orin Tube <noreply@orin.dev> - 0.1.0-24
+- A gentle reminder at startup. The app opens with a short notice — that many
+  Muslim scholars hold listening to music to be haram, that this app was built
+  with good intentions, and that what you watch is your own choice and
+  responsibility — and it is translated into the twenty most-spoken languages.
+  · the language is a tab strip, not twenty paragraphs stacked in one scroller:
+    each chip is in its own script, the paragraph swaps underneath it, and
+    Arabic and Urdu read right to left;
+  · "Continue" keeps the notice, "Never show me this again" turns it off and
+    remembers that across restarts; Settings · Appearance can switch it back on;
+  · the footnote that says where the switch is, is translated too, and the
+    package recommends the Noto Indic/Arabic font packages so a script the
+    desktop lacks does not render as empty boxes.
+- One Library screen. Subscriptions, History, Saved and Downloads used to be two
+  screens — a Subscriptions tab of its own and a Library with three tabs — with
+  no rule for which one you wanted. They are one screen now, with a section rail
+  down the left on a window and a chip strip on a phone; the standalone
+  Subscriptions page is gone, and every entry point (rail, History, Downloads,
+  Saved, the player's "downloads" jump) lands on the matching section.
+- The player chrome, to spec: the bar, the title in the top scrim and the mouse
+  pointer all hide together after 2–3 s of stillness, and only while playing;
+  paused keeps them. The bar stays put while the pointer is over it, while a menu
+  is open, and while the timeline or the volume is being dragged. Leaving the
+  player hides it in a quarter of a second rather than two and a half. Hovering
+  the timeline grows it and shows a preview card with the frame and the exact
+  second; hovering the speaker widens the volume slider from 84 to 124 dp. One
+  click on the picture is play/pause and it waits out the double-click window
+  first, so a double click is fullscreen and not also a pause.
+* Sat Nov 28 2026 Orin Tube <noreply@orin.dev> - 0.1.0-9
+- Channel logos are fetched. They were never missing from YouTube's answers:
+  every `videoRenderer` ships a `channelThumbnailSupportedRenderers` block
+  (19/19 on a live search), every up-next `lockupViewModel` a
+  `decoratedAvatarViewModel`, and /next a `videoOwnerRenderer` with the watched
+  channel's logo. None of it was parsed, so every card drew a coloured circle
+  with a letter in it. Verified live after the change: search 27/27, up-next
+  20/20, watch page owner logo, channel page logo and banner.
+- Up-next lockups also carry the channel id, which was hard-coded empty, so a
+  row could not be traced back to its channel.
+- A logo learned anywhere is remembered, keyed by channel id and by name, and
+  saved with the library. The subscription feed comes from RSS, which has no
+  avatars at all; those rows now show the real logo of a channel seen anywhere
+  else, and subscriptions keep the logo they were created with.
+- Lockup metadata is read by meaning, not by position. On a channel's own
+  Videos tab there is no channel name in the row, so the first text ("14K
+  views") was taken as the name and the avatar showed "1".
+- YouTube's `/a/default-user` placeholder is treated as "no logo" instead of
+  being painted as a generic blue person.
+- A channel that answers with an `alertRenderer` ERROR — "This channel does not
+  exist." — is now an error with that message, not a blank page that says
+  "Nothing in this tab" while showing a default avatar.
+- The channel page reads `c4TabbedHeaderRenderer`, which is what a live /browse
+  with the Videos tab still returns; the header was only looking for two newer
+  shapes, so the avatar came back empty on every channel page.
+* Sat Nov 28 2026 Orin Tube <noreply@orin.dev> - 0.1.0-8
+- Light mode was a grey wash. It is rebuilt as ink on paper:
+  · the accent is re-derived for light surfaces instead of being reused from
+    the dark theme. Mono — the default — is now a graphite-to-ink ramp, so a
+    primary button is near-black with white on it and every brand-coloured
+    icon, tick and progress fill is legible rather than a pastel smear.
+  · the page is a cool canvas (`#EDEDF2`) and raised surfaces are opaque white
+    paper with a hairline border. Cards used to be a 10 % white film over a
+    near-white page, which is a grey smudge with no edge, not a card.
+  · no backdrop blur or travelling specular sweep in light mode; both were
+    painting a dirty diagonal streak across every panel.
+  · body text now clears 4.5:1 on the canvas (it was 4.2:1 at caption sizes),
+    and the aurora that lifted the page to near-white is a hint instead.
+  · the caption "Try it" sample is painted on the player plate instead of on
+    the page, and the accent swatch tick picks its colour from the swatch.
+- New tests pin the invariants: contrast of the ink ramp, the accent ramp
+  still being a gradient, accents darkened for light, cards opaque, aurora
+  quiet.
 * Sat Nov 28 2026 Orin Tube <noreply@orin.dev> - 0.1.0-7
 - Downloads go where downloads go. The folder was the app's own data
   directory, and a `systemTemp` path when no override was given. It is now the

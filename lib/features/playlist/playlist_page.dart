@@ -9,6 +9,7 @@ import '../../design/orin_glass.dart';
 import '../../design/orin_icon.dart';
 import '../../design/orin_icons.dart';
 import '../../design/tokens.dart';
+import '../../design/orin_overlays.dart';
 import '../watch/watch_page.dart';
 
 /// A real playlist page — `browse VL…`. Mixes (`RD…`) are *not* viewable through
@@ -72,20 +73,13 @@ class _PlaylistPageState extends State<PlaylistPage> {
   /// returns immediately and the Library tab shows progress.
   void _downloadAll() {
     final added = Session.queue.addAll(_videos);
-    ScaffoldMessenger.maybeOf(context)
-      ?..clearSnackBars()
-      ..showSnackBar(
-        SnackBar(
-          backgroundColor: OrinColor.bg2,
-          behavior: SnackBarBehavior.floating,
-          content: Text(
-            added == 0
-                ? 'Everything here is already queued or downloaded'
-                : 'Queued $added video${added == 1 ? '' : 's'} — see Library → Downloads',
-            style: OrinType.caption.copyWith(color: OrinColor.ink),
-          ),
-        ),
-      );
+    showOrinToast(
+      context,
+      added == 0
+          ? 'Everything here is already queued or downloaded'
+          : 'Queued $added video${added == 1 ? '' : 's'} — see Library → Downloads',
+      asset: OrinIcons.download,
+    );
     setState(() {});
   }
 

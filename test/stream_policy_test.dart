@@ -103,4 +103,56 @@ void main() {
         streams.where((s) => audioAllowed(s.bitrate, 'normal')).toList();
     expect(allowedNormal.map((s) => s.itag), [140]);
   });
+
+  // ── metered networks and exact qualities (round 34) ─────────────────────
+
+  test('a metered connection caps at 720p, and never raises a lower cap', () {
+    expect(capForNetwork(1080, slow: false, metered: true), meteredHeightCap);
+    expect(capForNetwork(0, slow: false, metered: true), meteredHeightCap);
+    expect(capForNetwork(480, slow: false, metered: true), 480);
+    expect(capForNetwork(1080, slow: false, metered: false), 1080);
+  });
+
+  test('slow and metered together take the tighter cap', () {
+    expect(
+      capForNetwork(1080, slow: true, metered: true),
+      slowNetworkHeightCap < meteredHeightCap
+          ? slowNetworkHeightCap
+          : meteredHeightCap,
+    );
+  });
+
+  test('resolveMaxHeight applies user cap, then data saver, then network', () {
+    // no cap anywhere
+    expect(
+      resolveMaxHeight(setting: 1080, dataSaver: false, slow: false,
+          metered: false),
+      1080,
+    );
+    // data saver is stricter than the user's own cap
+    expect(
+      resolveMaxHeight(setting: 1080, dataSaver: true, slow: false,
+          metered: false),
+      dataSaverHeightCap,
+    );
+    // a metered link beats a 1080p preference but not a 480p one
+    expect(
+      resolveMaxHeight(setting: 1440, dataSaver: false, slow: false,
+          metered: true),
+      meteredHeightCap,
+    );
+    expect(
+      resolveMaxHeight(setting: 480, dataSaver: false, slow: false,
+          metered: true),
+      480,
+    );
+  });
+
+  test('exactHeight only matches a height the video actually offers', () {
+    const offered = [1440, 1080, 720, 480];
+    expect(exactHeight(offered, 1080), 1080);
+    expect(exactHeight(offered, 360), isNull);
+    expect(exactHeight(const [1440, 720], 1080), isNull);
+    expect(exactHeight(offered, 0), isNull);
+  });
 }

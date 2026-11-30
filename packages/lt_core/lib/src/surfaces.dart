@@ -88,9 +88,23 @@ class PlaylistInfo {
 /// "Up next" — YouTube's related shelf, which is what a logged-out Home and the
 /// watch page's recommendations are built from.
 class RelatedFeed {
-  const RelatedFeed({required this.items, this.nextPage});
+  const RelatedFeed({
+    required this.items,
+    this.nextPage,
+    this.ownerName = '',
+    this.ownerId = '',
+    this.ownerAvatar = '',
+  });
   final List<VideoItem> items;
   final String? nextPage;
+
+  /// The channel that owns the video being watched, straight out of the
+  /// `videoOwnerRenderer` block of the same /next response. It carries the
+  /// channel's real logo, which is why the watch page can show it without a
+  /// second request for the channel page.
+  final String ownerName;
+  final String ownerId;
+  final String ownerAvatar;
 }
 
 /// One tab of a channel page.
@@ -538,7 +552,22 @@ extension InnertubeSurfaces on InnertubeClient {
       if (v.id.isNotEmpty && seen.add(v.id)) videos.add(v);
     }
 
-    return RelatedFeed(items: videos, nextPage: _nextContinuation(shelf));
+    final owner = firstOf(json, 'videoOwnerRenderer');
+    final ownerRun = ((firstOf(owner, 'title') as Map?)?['runs'] as List? ??
+            const [])
+        .whereType<Map>()
+        .firstOrNull;
+    return RelatedFeed(
+      items: videos,
+      nextPage: _nextContinuation(shelf),
+      ownerName: ownerRun == null
+          ? ''
+          : ((ownerRun['text'] as String?) ?? readText(ownerRun)),
+      ownerId: (((ownerRun?['navigationEndpoint'] as Map?)?['browseEndpoint']
+                  as Map?)?['browseId'] as String?) ??
+          '',
+      ownerAvatar: pickThumbnail(firstOf(owner, 'thumbnail')),
+    );
   }
 
   // ─────────────────────────────────────────────────────────── channel tabs ──
@@ -552,6 +581,7 @@ extension InnertubeSurfaces on InnertubeClient {
       {'browseId': channelId},
       client: YtClients.web(_webVersion),
     );
+    _throwOnAlert(json, 'the tabs of this channel');
     final tabs = <ChannelTab>[];
     for (final tab in findAll(json, 'tabRenderer').whereType<Map>()) {
       final t = tab.cast<String, dynamic>();

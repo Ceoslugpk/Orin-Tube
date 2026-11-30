@@ -145,8 +145,7 @@ void main() {
           host: host,
         );
         expect(spot.left, greaterThanOrEqualTo(8));
-        expect(
-            spot.left + spot.width, lessThanOrEqualTo(host.width - 8 + 0.001));
+        expect(spot.left + spot.width, lessThanOrEqualTo(host.width - 8 + 0.001));
         expect(spot.width, lessThanOrEqualTo(264));
       }
     });
@@ -194,50 +193,52 @@ void main() {
       expect(orinIsTyping(), isFalse);
     });
 
-    testWidgets('the header search field counts as typing, the page does not',
-        (tester) async {
-      // The reported case: a video playing, the search field clicked, letters
-      // typed. The guard has to say "typing" for the app's own field, not just for
-      // a `TextField` in a test fixture.
-      await tester.pumpWidget(
-        const m.MaterialApp(
-          home: m.Scaffold(
-            body: m.Column(
-              children: [
-                m.SizedBox(
-                  width: 260,
-                  child: m.TextField(
-                    autofocus: false,
-                    decoration: m.InputDecoration(hintText: 'Search'),
-                  ),
+  
+  testWidgets('the header search field counts as typing, the page does not',
+      (tester) async {
+    // The reported case: a video playing, the search field clicked, letters
+    // typed. The guard has to say "typing" for the app's own field, not just for
+    // a `TextField` in a test fixture.
+    await tester.pumpWidget(
+      const m.MaterialApp(
+        home: m.Scaffold(
+          body: m.Column(
+            children: [
+              m.SizedBox(
+                width: 260,
+                child: m.TextField(
+                  autofocus: false,
+                  decoration: m.InputDecoration(hintText: 'Search'),
                 ),
-                m.Expanded(child: m.SizedBox()),
-              ],
-            ),
+              ),
+              m.Expanded(child: m.SizedBox()),
+            ],
           ),
         ),
-      );
-      expect(orinIsTyping(), isFalse);
+      ),
+    );
+    expect(orinIsTyping(), isFalse);
 
-      await tester.tap(find.byType(m.TextField));
-      await tester.pump();
-      expect(orinIsTyping(), isTrue);
+    await tester.tap(find.byType(m.TextField));
+    await tester.pump();
+    expect(orinIsTyping(), isTrue);
 
-      // A key press goes to the field, and the guard still reports typing after
-      // it: the sleep-timer `s` must not fire on the character.
-      await tester.enterText(find.byType(m.TextField), 'silk');
-      await tester.pump();
-      expect(orinIsTyping(), isTrue);
-      expect(find.text('silk'), findsOneWidget);
+    // A key press goes to the field, and the guard still reports typing after
+    // it: the sleep-timer `s` must not fire on the character.
+    await tester.enterText(find.byType(m.TextField), 'silk');
+    await tester.pump();
+    expect(orinIsTyping(), isTrue);
+    expect(find.text('silk'), findsOneWidget);
 
-      // Clicking away must give the keys back.
-      FocusManager.instance.primaryFocus?.unfocus();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(orinIsTyping(), isFalse);
-    });
+    // Clicking away must give the keys back.
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(orinIsTyping(), isFalse);
+  });
 
-    testWidgets('nothing focused is not typing', (tester) async {
+
+  testWidgets('nothing focused is not typing', (tester) async {
       await tester.pumpWidget(
         const m.MaterialApp(home: m.Scaffold(body: m.SizedBox())),
       );

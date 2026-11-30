@@ -76,8 +76,7 @@ void main() {
       expect(picked, '720p');
     });
 
-    testWidgets('a dialog is glass, not a Material AlertDialog',
-        (tester) async {
+    testWidgets('a dialog is glass, not a Material AlertDialog', (tester) async {
       await tester.pumpWidget(
         m.MaterialApp(
           home: m.Scaffold(

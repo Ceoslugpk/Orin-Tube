@@ -215,12 +215,11 @@ Future<void> main(List<String> args) async {
               '→ ${((probe.$2 / (info.bestAudio!.contentLength ?? 1)) * 100).toStringAsFixed(1)}%');
       ok(
           'file name',
-          downloadFileName(
-            uploader: info.author,
+          '$downloadFolderName/${downloadFileName(
             title: info.title,
             videoId: info.videoId,
             container: info.bestAudio!.container,
-          ),);
+          )}',);
     } catch (e) {
       fail('download', e);
     }

@@ -105,10 +105,8 @@ void main() {
 
   group('duration parsing', () {
     test('m:ss and h:mm:ss', () {
-      expect(
-        FeedFilters.parseClock('4:20'),
-        const Duration(minutes: 4, seconds: 20),
-      );
+      expect(FeedFilters.parseClock('4:20'),
+          const Duration(minutes: 4, seconds: 20),);
       expect(
         FeedFilters.parseClock('1:02:03'),
         const Duration(hours: 1, minutes: 2, seconds: 3),

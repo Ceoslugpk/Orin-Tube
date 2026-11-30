@@ -22,10 +22,12 @@ import io.flutter.plugin.common.MethodChannel
  *  * [PIP_CHANNEL]   — picture-in-picture, which is a window-manager call.
  *  * [OrinIconAlias] — launcher icon variants, which are component states.
  *  * [NETWORK_CHANNEL] — whether the current network is metered, which the
- *    download queue needs and Dart cannot ask for.
+ *    download queue and the stream policy need and Dart cannot ask for.
  *  * [PLAYBACK_CHANNEL] — background audio: it starts, updates and stops
- *    [OrinMediaSession], keeps the screen awake, and forwards the session's
- *    button presses back to Dart as command names.
+ *    [OrinMediaSession], keeps the screen on while a video is playing, asks for
+ *    the Android 13 notification permission, and forwards the session's button
+ *    presses back to Dart as command names. The audio itself never crosses this
+ *    channel; only the intent to play next/previous/seek does.
  *
  * PiP has to survive configuration changes (the activity is recreated when the
  * user resizes the PiP window), which is why `configChanges` in the manifest
@@ -33,12 +35,13 @@ import io.flutter.plugin.common.MethodChannel
  */
 private const val NETWORK_CHANNEL = "dev.orin.orintube/network"
 private const val PLAYBACK_CHANNEL = "dev.orin.orintube/playback"
+private const val POST_NOTIFICATIONS_REQUEST = 0x0F12
 
 class MainActivity : FlutterActivity() {
 
     private var extractor: OrinExtractor? = null
 
-    /** The Dart call waiting on the permission dialog, if one is up. */
+    /** The Dart call waiting on the notification permission dialog, if one is up. */
     private var notificationResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -76,8 +79,7 @@ class MainActivity : FlutterActivity() {
         }
 
         // Background audio. Dart sends state; the service sends commands back
-        // through this same channel, so there is one place that knows both
-        // directions.
+        // through this same channel, so one place knows both directions.
         val playback = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             PLAYBACK_CHANNEL,
@@ -100,14 +102,13 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "setKeepAwake" -> {
-                    val on = call.argument<Boolean>("on") == true
-                    setKeepAwake(on)
+                    setKeepAwake(call.argument<Boolean>("on") == true)
                     result.success(true)
                 }
                 "canPostNotifications" -> result.success(notificationsAllowed())
-                // Android 13 made the media card a runtime permission. Asking
-                // is the only way to get it: the dialog can only come from an
-                // activity, so the bridge is the only place it can live.
+                // Android 13 made the media card a runtime permission. Asking is
+                // the only way to get it, and the dialog can only come from an
+                // activity — so the bridge is the only place it can live.
                 "requestNotifications" -> requestNotifications(result)
                 else -> result.notImplemented()
             }
@@ -150,17 +151,14 @@ class MainActivity : FlutterActivity() {
 
     /**
      * Asks for the notification permission, once, and answers when the dialog
-     * is closed.
+     * closes.
      *
-     * A denial is not an error: playback keeps working and the card simply does
-     * not appear (the service still runs, which is what keeps audio alive). The
-     * result is the *current* answer, so a Dart caller can decide whether to
-     * mention it — never whether to play.
+     * A denial is not an error: the service still runs (that is what keeps audio
+     * alive) and only the card is missing. The answer is reported so Dart can
+     * *mention* it, never so it can refuse to play.
      */
     private fun requestNotifications(result: MethodChannel.Result) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            notificationsAllowed()
-        ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || notificationsAllowed()) {
             result.success(true)
             return
         }
@@ -171,8 +169,10 @@ class MainActivity : FlutterActivity() {
         }
         notificationResult = result
         try {
-            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
-                               POST_NOTIFICATIONS_REQUEST)
+            requestPermissions(
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                POST_NOTIFICATIONS_REQUEST,
+            )
         } catch (e: Exception) {
             notificationResult = null
             result.success(false)
@@ -189,17 +189,17 @@ class MainActivity : FlutterActivity() {
         val pending = notificationResult ?: return
         notificationResult = null
         pending.success(
-            grantResults.isNotEmpty() &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
         )
     }
 
     /**
-     * Keep the screen on while a video is playing.
+     * Keeps the *screen* on while a video plays.
      *
-     * This has to be a window flag rather than a wakelock: a wakelock keeps the
-     * *CPU* awake, the flag keeps the *screen* on, and a video you have to touch
-     * every thirty seconds is the bug this fixes.
+     * A window flag, not a wakelock: the flag keeps the display awake, a wakelock
+     * keeps the CPU awake, and a video that pauses because you stopped touching
+     * the screen is the bug this exists to prevent. The CPU-side lock lives in
+     * the playback service.
      */
     private fun setKeepAwake(on: Boolean) {
         runOnUiThread {
@@ -248,6 +248,5 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         const val PIP_CHANNEL = "tube.orin/window"
-        private const val POST_NOTIFICATIONS_REQUEST = 41
     }
 }

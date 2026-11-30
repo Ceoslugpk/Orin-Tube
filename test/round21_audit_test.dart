@@ -79,8 +79,7 @@ void main() {
       expect(cancels, isEmpty);
     });
 
-    testWidgets('a finished download has no × — deleting lives on its own page',
-        (
+    testWidgets('a finished download has no × — deleting lives on its own page', (
       tester,
     ) async {
       await pump(tester, state: 'done', progress: 1);
@@ -179,8 +178,7 @@ void main() {
           audioQuality: 'high',
         );
 
-    testWidgets('a running download offers Cancel, and the cancel is reported',
-        (
+    testWidgets('a running download offers Cancel, and the cancel is reported', (
       tester,
     ) async {
       final picked = await pumpSheet(
@@ -198,8 +196,7 @@ void main() {
     });
 
     testWidgets('a paused queue says so and offers to resume', (tester) async {
-      final picked =
-          await pumpSheet(tester, entry(state: 'queued'), paused: true);
+      final picked = await pumpSheet(tester, entry(state: 'queued'), paused: true);
 
       expect(find.text('Queue paused'), findsOneWidget);
       expect(find.text('Resume queue'), findsOneWidget);
@@ -208,8 +205,7 @@ void main() {
       expect(picked, [DownloadAction.cancel]);
     });
 
-    testWidgets('a finished download offers Delete, not Cancel',
-        (tester) async {
+    testWidgets('a finished download offers Delete, not Cancel', (tester) async {
       final picked = await pumpSheet(
         tester,
         entry(state: 'done', received: 1024, total: 1024),
@@ -367,8 +363,7 @@ void main() {
       expect(taps, isNotEmpty);
     });
 
-    testWidgets('and would not, if the scrim were not inside an IgnorePointer',
-        (
+    testWidgets('and would not, if the scrim were not inside an IgnorePointer', (
       tester,
     ) async {
       // Kept as a test rather than a comment: this is the exact regression, and
@@ -383,7 +378,8 @@ void main() {
   });
 
   group('source guards', () {
-    final watch = File('lib/features/watch/watch_page.dart').readAsStringSync();
+    final watch =
+        File('lib/features/watch/watch_page.dart').readAsStringSync();
     final library =
         File('lib/features/library/library_page.dart').readAsStringSync();
     final queue = File('lib/data/download_queue.dart').readAsStringSync();

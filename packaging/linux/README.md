@@ -4,6 +4,31 @@ Two things live here: how to produce the bundle from source, and how the RPM is
 made from it. Both were actually run — see "What was verified" at the bottom,
 which lists exactly what was proven and what was not.
 
+## 0 · One command, in the right order
+
+```bash
+packaging/linux/make-release.sh
+```
+
+It builds the bundle, stamps it with the `pubspec.yaml` version, makes the tarball,
+builds the RPM *and* the .deb, and checksums the installers. Use it.
+
+**Why it exists.** The RPM packages a prebuilt tarball
+(`~/rpmbuild/SOURCES/orin-tube-<version>-linux-x64.tar.gz`) while the .deb packages
+the live `build/linux/x64/release/bundle` directory. If the tarball is not
+regenerated — `make-bundle.sh` is the only step that does it — `rpmbuild` happily
+ships whatever was in `SOURCES`, however old. That happened here: for a dozen
+releases the RPM carried the same months-old binary while the .deb was current,
+and the bug report was "I installed it and nothing changed", which was true.
+
+Three things now make that unshippable:
+
+1. `make-bundle.sh` writes `build-info` (`0.1.0+17`) into the bundle from
+   `pubspec.yaml`.
+2. The spec's `%prep` compares it with `%{version}+%{release}` and aborts with
+   "the tarball in SOURCES is stale".
+3. `make-deb.sh` compares it with the `.deb`'s version and aborts the same way.
+
 ## 1 · The bundle
 
 ```bash
@@ -42,17 +67,17 @@ cp orintube/packaging/rpm/{dev.orin.orintube.desktop,dev.orin.orintube.metainfo.
 cp orintube/{README.md,LICENSE} ~/rpmbuild/SOURCES/
 
 rpmbuild -bb --define "_topdir $HOME/rpmbuild" ~/rpmbuild/SPECS/orin-tube.spec
-# → ~/rpmbuild/RPMS/x86_64/orin-tube-0.1.0-7.x86_64.rpm
+# → ~/rpmbuild/RPMS/x86_64/orin-tube-0.1.0-9.x86_64.rpm
 ```
 
-Install with `sudo dnf install ./orin-tube-0.1.0-7.x86_64.rpm`, then `orin-tube`,
+Install with `sudo dnf install ./orin-tube-0.1.0-9.x86_64.rpm`, then `orin-tube`,
 or find it in the app grid as **Orin Tube**.
 
 Debian/Ubuntu the same way, from the same bundle:
 
 ```bash
-packaging/linux/make-deb.sh            # → release/orin-tube_0.1.0-7_amd64.deb
-sudo apt install ./orin-tube_0.1.0-7_amd64.deb
+packaging/linux/make-deb.sh            # → release/orin-tube_0.1.0-9_amd64.deb
+sudo apt install ./orin-tube_0.1.0-9_amd64.deb
 ```
 
 The `.deb` differs from the `.rpm` in exactly three ways, all forced by the
@@ -170,6 +195,11 @@ CMake 3.31.6, ninja 1.12.1, GTK 3.24.49, libmpv 2.5.0, rpm 4.20.1.
 | `.deb` build, release 6 | **built** — `dpkg-deb`, 9.2 MB, 96 files, `/usr/lib/orin-tube` payload + launcher |
 | `.deb` installed on a live root | **yes** — `dpkg -i`, dependencies resolved by dpkg itself (no `--force-depends`), status `install ok installed`, menu and icon caches refreshed by the triggers |
 | All 9 smoke cases against `/usr/bin/orin-tube` from the `.deb`, release 6 | **pass** — `SMOKE PASS`, shots in `screenshots/smoke-deb6/` |
+| Channel logos (release 9) | **live, against YouTube**: search 27/27 rows carried a logo, up-next 20/20, the watch page's owner block and the channel page's avatar and banner — after the parsers that read them were added. `test/channel_avatar_test.dart` covers the parsers, the cache and the error answers |
+| All 9 smoke cases against `/usr/bin/orin-tube`, release 9 | **pass** — `SMOKE PASS`, shots in `screenshots/smoke-r9/`; the channel page renders header, tabs and grid |
+| All 9 smoke cases against `/usr/bin/orin-tube`, release 8, **light mode** | **pass** — `SMOKE PASS`, shots in `screenshots/light-r8/` |
+| Light-mode palette (release 8) | **unit-tested, not eyeballed only** — `test/theme_test.dart` asserts body text ≥ 4.5:1 on the canvas, the mono accent ≥ 7:1 on white and still a gradient, colour accents darkened for light, card fills opaque, aurora under 10 % |
+| Dark mode after the light-mode rewrite (release 8) | 9/9 smoke still pass, shots in `screenshots/dark-r8/` — dark keeps its frosted glass and specular sweep, which light mode no longer uses |
 | All 9 smoke cases against `/usr/bin/orin-tube`, release 7 | **pass** — `SMOKE PASS`, shots in `screenshots/smoke-rpm7/` |
 | The player chrome, photographed (release 7) | `tool/shot-chrome.sh` parks the pointer over the video so the auto-hiding chrome is in the picture — `screenshots/chrome-rpm7.png` |
 | Downloads folder (release 7) | **the system folder, not the app's** — `~/Downloads` on Linux via XDG `user-dirs.dirs`, `%USERPROFILE%\\Downloads` on Windows, `~/Downloads` on macOS; unit-tested with an injected environment, shown in Settings · Downloads with a Change action |

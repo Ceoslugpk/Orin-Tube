@@ -7,6 +7,7 @@ import '../../design/orin_glass.dart';
 import '../../design/orin_icon.dart';
 import '../../design/orin_icons.dart';
 import '../../design/tokens.dart';
+import '../../design/orin_overlays.dart';
 
 /// Subscription groups: create, rename, delete, and pick which channels belong.
 ///
@@ -208,11 +209,9 @@ class _GroupsPageState extends State<GroupsPage> {
     if (!mounted || name == null) return;
     final group = Session.library.createGroup(name);
     if (group == null) {
-      ScaffoldMessenger.of(this.context).showSnackBar(
-        const SnackBar(
-          content: Text('A group needs a name, and not one you already have.'),
-          behavior: SnackBarBehavior.floating,
-        ),
+      showOrinToast(
+        this.context,
+        'A group needs a name, and not one you already have.',
       );
       return;
     }
@@ -226,61 +225,24 @@ class _GroupsPageState extends State<GroupsPage> {
   }
 
   Future<void> _delete(BuildContext context, SubscriptionGroup g) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: OrinColor.bg1,
-        title: Text('Delete “${g.name}”?', style: OrinType.body),
-        content: Text(
-          'The channels stay subscribed. Only the group goes away.',
-          style: OrinType.caption,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+    final ok = await showOrinConfirm(
+      context,
+      title: 'Delete “${g.name}”?',
+      message: 'The channels stay subscribed. Only the group goes away.',
+      confirm: 'Delete',
     );
-    if (ok == true) Session.library.deleteGroup(g.id);
+    if (ok) Session.library.deleteGroup(g.id);
   }
 
   Future<String?> _prompt(
     BuildContext context, {
     required String title,
     required String initial,
-  }) async {
-    final controller = TextEditingController(text: initial);
-    final result = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: OrinColor.bg1,
-        title: Text(title, style: OrinType.body),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          style: OrinType.body.copyWith(fontSize: 14),
-          decoration: const InputDecoration(hintText: 'Group name'),
-          onSubmitted: (v) => Navigator.of(context).pop(v),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(controller.text),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    return result;
-  }
+  }) =>
+      showOrinPrompt(
+        context,
+        title: title,
+        initial: initial,
+        hint: 'Group name',
+      );
 }

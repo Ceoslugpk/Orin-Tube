@@ -111,11 +111,10 @@ void main() {
       videos: <core.StreamFormat>[
         video(itag: 248, height: '1080p', codecs: 'vp9', bitrate: 4000000),
         video(
-          itag: 137,
-          height: '1080p',
-          codecs: 'avc1.640028',
-          bitrate: 3000000,
-        ),
+            itag: 137,
+            height: '1080p',
+            codecs: 'avc1.640028',
+            bitrate: 3000000,),
       ],
     );
     expect(api.pickVideo(stream, 1080)!.itag, 137);

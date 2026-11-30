@@ -56,7 +56,7 @@ class _ChannelPageState extends State<ChannelPage> {
       setState(() {
         _info = info;
         _tabs = tabs;
-        _videos = Video.fromItems(info.videos);
+        _videos = _withChannel(Video.fromItems(info.videos));
         _nextPage = info.nextPage;
         _loading = false;
         // "Videos" is the useful default when the caller did not ask for a tab.
@@ -70,6 +70,22 @@ class _ChannelPageState extends State<ChannelPage> {
         _loading = false;
       });
     }
+  }
+
+  /// Every row on this page belongs to the channel being shown — the tab feeds
+  /// leave the channel out, so fill it in from the header, logo included.
+  List<Video> _withChannel(List<Video> videos) {
+    final info = _info;
+    if (info == null) return videos;
+    return videos
+        .map(
+          (v) => v.withChannel(
+            channel: info.name,
+            channelId: info.id,
+            channelAvatar: info.avatar,
+          ),
+        )
+        .toList();
   }
 
   Future<void> _selectTab(int index) async {
@@ -89,7 +105,7 @@ class _ChannelPageState extends State<ChannelPage> {
       );
       if (!mounted) return;
       setState(() {
-        _videos = Video.fromItems(feed.videos);
+        _videos = _withChannel(Video.fromItems(feed.videos));
         _nextPage = feed.nextPage;
         _loading = false;
       });
@@ -112,7 +128,10 @@ class _ChannelPageState extends State<ChannelPage> {
       );
       if (!mounted) return;
       setState(() {
-        _videos = [..._videos, ...Video.fromItems(feed.videos)];
+        _videos = [
+          ..._videos,
+          ..._withChannel(Video.fromItems(feed.videos)),
+        ];
         _nextPage = feed.nextPage;
         _loadingMore = false;
       });
@@ -266,21 +285,22 @@ class _ChannelPageState extends State<ChannelPage> {
                             ),
                           ),
                           const SizedBox(width: OrinSpace.x2),
-                          OrinGlass(
-                            tier: OrinGlassTier.sm,
-                            radius: OrinRadius.pill,
-                            sweep: false,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 9,
-                            ),
-                            child: Row(
-                              children: [
-                                const OrinIcon(OrinIcons.bell, size: 14),
-                                const SizedBox(width: 6),
-                                Text('Notify', style: OrinType.caption),
-                              ],
-                            ),
+                          // The bell is real: it switches new-upload alerts
+                          // for this channel, which is the per-channel half of
+                          // the notification setting.
+                          _AlertBell(
+                            enabled: subscribed,
+                            on: Session.library.subscriptionFor(
+                                  widget.channelId,
+                                )?.alerts ??
+                                true,
+                            onToggle: (v) {
+                              Session.library.setChannelAlerts(
+                                widget.channelId,
+                                v,
+                              );
+                              setState(() {});
+                            },
                           ),
                         ],
                       ),
@@ -365,6 +385,63 @@ class _ChannelPageState extends State<ChannelPage> {
                 ),
               if (_loadingMore) const SliverSkeletonList(count: 2),
               const SliverToBoxAdapter(child: SizedBox(height: 60)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The per-channel notification bell.
+///
+/// Disabled (and honest about it) until the channel is subscribed: an alert for
+/// a channel you do not follow has nothing to alert you about.
+class _AlertBell extends StatelessWidget {
+  const _AlertBell({
+    required this.enabled,
+    required this.on,
+    required this.onToggle,
+  });
+
+  final bool enabled;
+  final bool on;
+  final ValueChanged<bool> onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final lit = enabled && on;
+    return Tooltip(
+      message: !enabled
+          ? 'Subscribe to get alerts for this channel'
+          : (lit ? 'New uploads: on' : 'New uploads: off'),
+      child: GestureDetector(
+        onTap: enabled ? () => onToggle(!on) : null,
+        behavior: HitTestBehavior.opaque,
+        child: OrinGlass(
+          tier: OrinGlassTier.sm,
+          radius: OrinRadius.pill,
+          sweep: false,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              OrinIcon(
+                OrinIcons.bell,
+                size: 14,
+                color: lit
+                    ? OrinColor.brand1
+                    : (enabled ? OrinColor.ink3 : OrinColor.ink3.withValues(alpha: .4)),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                lit ? 'Alerts on' : 'Notify',
+                style: OrinType.caption.copyWith(
+                  color: lit ? OrinColor.brand1 : OrinColor.ink2,
+                  fontWeight: lit ? FontWeight.w700 : null,
+                  fontSize: 11.5,
+                ),
+              ),
             ],
           ),
         ),

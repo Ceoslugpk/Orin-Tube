@@ -1,5 +1,5 @@
 // GENERATED from the Orin Icons sprite — do not edit by hand.
-// 52 glyphs · 24 px grid · 1.8 stroke · round caps · tinted with srcIn.
+// 53 glyphs · 24 px grid · 1.8 stroke · round caps · tinted with srcIn.
 
 abstract final class OrinIcons {
   static const dir = 'assets/icons';
@@ -8,7 +8,6 @@ abstract final class OrinIcons {
   static const String trending = '$dir/trending.svg';
   static const String subs = '$dir/subs.svg';
   static const String library = '$dir/library.svg';
-  static const String lock = '$dir/lock.svg';
   static const String download = '$dir/download.svg';
   static const String search = '$dir/search.svg';
   static const String bell = '$dir/bell.svg';
@@ -24,6 +23,7 @@ abstract final class OrinIcons {
   static const String chevD = '$dir/chev-d.svg';
   static const String more = '$dir/more.svg';
   static const String share = '$dir/share.svg';
+  static const String copy = '$dir/copy.svg';
   static const String like = '$dir/like.svg';
   static const String dislike = '$dir/dislike.svg';
   static const String save = '$dir/save.svg';
@@ -48,6 +48,7 @@ abstract final class OrinIcons {
   static const String sliders = '$dir/sliders.svg';
   static const String cast = '$dir/cast.svg';
   static const String heart = '$dir/heart.svg';
+  static const String lock = '$dir/lock.svg';
   static const String pin = '$dir/pin.svg';
   static const String trash = '$dir/trash.svg';
   static const String shield = '$dir/shield.svg';
@@ -64,7 +65,6 @@ abstract final class OrinIcons {
 
   static const List<String> all = <String>[
     home,
-    lock,
     trending,
     subs,
     library,
@@ -83,6 +83,7 @@ abstract final class OrinIcons {
     chevD,
     more,
     share,
+    copy,
     like,
     dislike,
     save,
@@ -91,6 +92,9 @@ abstract final class OrinIcons {
     speed,
     captions,
     fullscreen,
+    expand,
+    replay,
+    warning,
     pip,
     sleep,
     check,

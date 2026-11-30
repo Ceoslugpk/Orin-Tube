@@ -157,8 +157,7 @@ void main() {
         expect(
           p.brand2.computeLuminance(),
           lessThan(raw.computeLuminance()),
-          reason:
-              '${accent.name} should be darkened for light mode, not reused',
+          reason: '${accent.name} should be darkened for light mode, not reused',
         );
       }
     });

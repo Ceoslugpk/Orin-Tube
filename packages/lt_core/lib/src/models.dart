@@ -125,6 +125,7 @@ class VideoItem {
     required this.durationText,
     required this.thumbnail,
     this.isLive = false,
+    this.channelAvatar = '',
   });
   final String id;
   final String title;
@@ -136,6 +137,15 @@ class VideoItem {
   final String thumbnail;
   final bool isLive;
 
+  /// The channel's own logo, when the surface carried one.
+  ///
+  /// Every `videoRenderer` ships a `channelThumbnailSupportedRenderers` block
+  /// and every `lockupViewModel` ships a `decoratedAvatarViewModel` — 19 of 19
+  /// renderers on a live search response. This was never read, so every card in
+  /// the app drew a coloured circle with a letter in it while the real logo sat
+  /// unused in the same response.
+  final String channelAvatar;
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'title': title,
@@ -146,6 +156,7 @@ class VideoItem {
         'durationText': durationText,
         'thumbnail': thumbnail,
         'isLive': isLive,
+        'channelAvatar': channelAvatar,
       };
 }
 

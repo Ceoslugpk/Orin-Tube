@@ -77,10 +77,7 @@ class _FakeShorts implements core.HttpTransport {
     if (ids.isEmpty) {
       // A channel with no Shorts tab: a bare page, no items.
       return core.HttpResponse(
-        200,
-        jsonEncode({'responseContext': {}}),
-        const {},
-      );
+          200, jsonEncode({'responseContext': {}}), const {},);
     }
     return core.HttpResponse(
       200,

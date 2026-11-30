@@ -152,10 +152,23 @@ class DownloadCancelled implements Exception {
   String toString() => 'Download cancelled';
 }
 
-/// File naming that matches LibreTube's convention closely enough for backups:
-/// `<uploader>/<title> [<videoId>].<container>`
+/// The one folder downloads go into, created inside the OS Downloads
+/// directory.
+///
+/// Downloads used to be filed as `<Downloads>/<uploader>/<title> [id].mp4`, one
+/// folder per channel. After a week of use the Downloads folder was a wall of
+/// channel names and a video was impossible to find unless you remembered who
+/// made it. There is now exactly one app folder, and the channel is part of
+/// nothing: the file name carries the title and the id, which is what a person
+/// actually searches for.
+const downloadFolderName = 'Orin Tube';
+
+/// The file name for one track: `<title> [<videoId>].<container>`.
+///
+/// No directory part. The folder is decided by the app
+/// ([downloadFolderName]), so a caller cannot reintroduce a per-channel
+/// subfolder by passing a different uploader.
 String downloadFileName({
-  required String uploader,
   required String title,
   required String videoId,
   required String container,
@@ -164,5 +177,9 @@ String downloadFileName({
       .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
-  return '${safe(uploader)}/${safe(title)} [$videoId].$container';
+  final clean = safe(title);
+  // A title can be empty after sanitising (a title of "////"). Fall back to the
+  // id so the name is never `" [abc].mp4"`.
+  final stem = clean.isEmpty ? videoId : clean;
+  return '$stem [$videoId].$container';
 }

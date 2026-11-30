@@ -5,38 +5,102 @@ import '../../design/orin_icon.dart';
 import '../../design/orin_icons.dart';
 import '../../design/tokens.dart';
 
-/// One choice in a [PlayerMenuCard].
+/// One row in a player menu.
 class PlayerMenuItem<T> {
   const PlayerMenuItem({
     required this.label,
     required this.value,
     this.detail,
     this.selected = false,
+    this.icon,
   });
 
-  /// What the row says. Short: "Auto", "1.5×", "1080p".
   final String label;
-
-  /// What picking it means to the caller. A resolution, a rate, an id — the
-  /// card never interprets it.
   final T value;
 
-  /// A second, quieter line: the cost of the choice ("≈ 40 MB") or why it is
-  /// there ("applies to this video only").
+  /// A second line — the reason to pick this one ("≈ 240 MB", "Auto-generated").
   final String? detail;
-
-  /// Whether this is the current choice. Exactly one row is ticked when the
-  /// setting has a value; none when it does not.
   final bool selected;
+
+  /// An [OrinIcons] asset path, for rows that act rather than choose.
+  final String? icon;
 }
 
-/// The player's own card: a titled list of choices with a tick on the current
-/// one.
+/// Where a player pop-up goes, given the button that opened it.
 ///
-/// A plain widget rather than an overlay entry, so it can be pumped on its own
-/// in a test and reused in a sheet, a popover or a side panel. Every player
-/// menu in the app is one of these — quality, captions, speed, chapters,
-/// repeat, fit — which is what keeps them looking and behaving the same.
+/// Pulled out of `watch_page` so the rule can be asserted instead of eyeballed.
+/// The card is anchored by its **bottom** edge, a few pixels above the anchor's
+/// top, so it always opens upwards: the control bar sits at the bottom of the
+/// picture, and a card that grows downwards runs into the scrub bar or off the
+/// window. If there is not enough room above, the card gets shorter and scrolls
+/// rather than flipping direction — one button that opens in whichever
+/// direction an estimate guessed was the old bug.
+@immutable
+class PlayerMenuPlacement {
+  const PlayerMenuPlacement({
+    required this.left,
+    required this.bottom,
+    required this.width,
+    required this.maxHeight,
+  });
+
+  /// Offset of the card's left edge inside the host box.
+  final double left;
+
+  /// Distance from the host's bottom edge to the card's bottom edge. Positive
+  /// means the card ends above the bottom of the host — i.e. it points up.
+  final double bottom;
+
+  final double width;
+
+  /// The tallest the card may be. It scrolls past this.
+  final double maxHeight;
+
+  @override
+  String toString() => 'PlayerMenuPlacement(left: $left, bottom: $bottom, '
+      'width: $width, maxHeight: $maxHeight)';
+}
+
+/// The placement for a pop-up above [anchor] inside a [host]-sized box.
+PlayerMenuPlacement placePlayerMenu({
+  required Rect anchor,
+  required Size host,
+  double preferredWidth = 264,
+  double gap = 8,
+  double margin = 8,
+}) {
+  final usable = (host.width - margin * 2).clamp(0.0, host.width);
+  final width = preferredWidth.clamp(0.0, usable);
+  final left = (anchor.center.dx - width / 2)
+      .clamp(margin, (host.width - width - margin).clamp(margin, host.width));
+  // The bottom edge mirrors the anchor's top edge, so the card's bottom sits
+  // [gap] px above the button: growing up, never down.
+  final bottom = (host.height - anchor.top + gap).clamp(0.0, host.height);
+  // Everything above the card's bottom edge, less the gap. Never negative, and
+  // never more than the room that actually exists.
+  final room = (host.height - bottom - margin).clamp(80.0, 560.0);
+  return PlayerMenuPlacement(
+    left: left,
+    bottom: bottom,
+    width: width,
+    maxHeight: room,
+  );
+}
+
+/// The player's question-and-answer card: speed, subtitles, sleep, chapters,
+/// quality.
+///
+/// The player used to answer every one of those with a modal bottom sheet — a
+/// scrim over the entire window, a panel that slid up over the picture you were
+/// still watching, and a tap on the scrim to dismiss. Choosing 1.25× should not
+/// black out the video.
+///
+/// This is the other shape, the one every player actually uses: a ~260 px card
+/// a few pixels above the button that opened it, the current value ticked,
+/// dismissed by Escape or a tap anywhere else. It is a widget, not an overlay
+/// entry: an `OverlayEntry` inserted from this route laid out and then painted
+/// nothing on the release build (see Agent.md), and a card that belongs to the
+/// page has no such question to answer.
 class PlayerMenuCard<T> extends StatelessWidget {
   const PlayerMenuCard({
     super.key,
@@ -44,164 +108,171 @@ class PlayerMenuCard<T> extends StatelessWidget {
     required this.items,
     required this.onPick,
     this.note,
-    this.maxHeight = 320,
-    this.width,
+    this.width = 264,
+    this.maxHeight = 520,
   });
 
-  /// Rendered in the small caps the rest of the app uses for labels.
   final String title;
-
-  final List<PlayerMenuItem<T>> items;
-
-  /// Called with the picked row's value. The card does not close itself: the
-  /// caller owns the pop, because a pick sometimes has to open the next card.
-  final ValueChanged<T> onPick;
-
-  /// One line under the title explaining the menu as a whole.
   final String? note;
+  final List<PlayerMenuItem<T>> items;
+  final ValueChanged<T> onPick;
+  final double width;
 
-  /// How tall the list may get before it scrolls. A forty-chapter list must not
-  /// push the sheet past the window; it scrolls instead, and only the rows in
-  /// view are built.
+  /// The tallest the card may be. The player's menus always open upwards, so this
+  /// is the space between the control bar and the top of the picture — a 12-item
+  /// chapter list on a short window shrinks and scrolls rather than sliding off
+  /// the top, which is what "the menu opens the wrong way" looks like.
   final double maxHeight;
-
-  final double? width;
 
   @override
   Widget build(BuildContext context) {
-    final rows = items.length;
-    // One row is 56 dp: label line plus the detail line. The list is only
-    // constrained when it would otherwise run past [maxHeight]; a short menu
-    // sizes to its contents so the card does not look like an empty box.
-    final contentHeight = rows * 56.0 + (note == null ? 0 : 34) + 44;
-    return OrinGlass(
-      tier: OrinGlassTier.md,
-      radius: OrinRadius.md,
-      padding: const EdgeInsets.fromLTRB(
-        OrinSpace.x4,
-        OrinSpace.x3,
-        OrinSpace.x4,
-        OrinSpace.x3,
-      ),
-      child: SizedBox(
-        width: width,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: contentHeight > maxHeight ? maxHeight : contentHeight,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(
-                  left: OrinSpace.x1,
-                  bottom: OrinSpace.x1,
+    return SizedBox(
+      width: width,
+      // The card is the same material as every other pop-up (round 20): glass,
+      // `md` tier because it sits over live video and a bigger blur there costs
+      // frames without adding legibility. It used to be a flat `bg2` slab, which
+      // next to the glass header read as a different app.
+      child: OrinGlass(
+        tier: OrinGlassTier.md,
+        radius: OrinRadius.md,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+              child: Text(
+                title.toUpperCase(),
+                style: OrinType.caption.copyWith(
+                  fontSize: 10,
+                  letterSpacing: 1.1,
+                  fontWeight: FontWeight.w700,
+                  color: OrinColor.ink3,
                 ),
+              ),
+            ),
+            // The card is anchored by its bottom edge, so the incoming height
+            // constraint is unbounded: the list is capped and scrolls rather
+            // than using Flexible, which measured zero and drew nothing.
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: (maxHeight - 96).clamp(96.0, 320.0),
+              ),
+              child: ListView(
+                shrinkWrap: true,
+                padding: EdgeInsets.zero,
+                physics: const ClampingScrollPhysics(),
+                children: [
+                  for (final item in items)
+                    _MenuRow(
+                      label: item.label,
+                      detail: item.detail,
+                      selected: item.selected,
+                      icon: item.icon,
+                      onTap: () => onPick(item.value),
+                    ),
+                ],
+              ),
+            ),
+            if (note != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
                 child: Text(
-                  title.toUpperCase(),
+                  note!,
                   style: OrinType.caption.copyWith(
                     fontSize: 10.5,
-                    letterSpacing: 1.1,
+                    height: 1.35,
                     color: OrinColor.ink3,
-                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
-              if (note != null)
-                Padding(
-                  padding: const EdgeInsets.only(
-                    left: OrinSpace.x1,
-                    bottom: OrinSpace.x2,
-                  ),
-                  child: Text(
-                    note!,
-                    style: OrinType.caption.copyWith(
-                      fontSize: 11,
-                      height: 1.35,
-                      color: OrinColor.ink3,
-                    ),
-                  ),
-                ),
-              Flexible(
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  padding: EdgeInsets.zero,
-                  itemCount: items.length,
-                  itemBuilder: (context, i) {
-                    final item = items[i];
-                    return _Row<T>(
-                      item: item,
-                      onTap: () => onPick(item.value),
-                      last: i == items.length - 1,
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _Row<T> extends StatelessWidget {
-  const _Row({required this.item, required this.onTap, required this.last});
+class _MenuRow extends StatefulWidget {
+  const _MenuRow({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.detail,
+    this.icon,
+  });
 
-  final PlayerMenuItem<T> item;
+  final String label;
+  final String? detail;
+  final bool selected;
+  final String? icon;
   final VoidCallback onTap;
-  final bool last;
+
+  @override
+  State<_MenuRow> createState() => _MenuRowState();
+}
+
+class _MenuRowState extends State<_MenuRow> {
+  bool _hover = false;
 
   @override
   Widget build(BuildContext context) {
-    final colour = item.selected ? OrinColor.brand1 : OrinColor.ink;
-    return Semantics(
-      button: true,
-      selected: item.selected,
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 44),
-          padding: const EdgeInsets.symmetric(
-            horizontal: OrinSpace.x1,
-            vertical: OrinSpace.x2,
-          ),
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: OrinMotion.fast,
+          curve: OrinMotion.out,
+          margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
-            border: last
-                ? null
-                : Border(
-                    bottom: BorderSide(color: OrinColor.glassEdge),
-                  ),
+            color: _hover
+                ? OrinColor.fillSoft
+                : (widget.selected
+                    ? OrinColor.brand1.withValues(alpha: .12)
+                    : Colors.transparent),
+            borderRadius: BorderRadius.circular(OrinRadius.sm),
           ),
           child: Row(
             children: [
+              if (widget.icon != null) ...[
+                OrinIcon(
+                  widget.icon!,
+                  size: 15,
+                  color: widget.selected ? OrinColor.brand1 : OrinColor.ink2,
+                ),
+                const SizedBox(width: 10),
+              ],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      item.label,
+                      widget.label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: OrinType.body.copyWith(
-                        fontSize: 13.5,
-                        color: colour,
+                        fontSize: 12.5,
                         fontWeight:
-                            item.selected ? FontWeight.w600 : FontWeight.w500,
+                            widget.selected ? FontWeight.w700 : FontWeight.w500,
+                        color:
+                            widget.selected ? OrinColor.brand1 : OrinColor.ink,
                       ),
                     ),
-                    if (item.detail != null)
+                    if (widget.detail != null && widget.detail!.isNotEmpty)
                       Padding(
-                        padding: const EdgeInsets.only(top: 2),
+                        padding: const EdgeInsets.only(top: 1),
                         child: Text(
-                          item.detail!,
+                          widget.detail!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: OrinType.caption.copyWith(
-                            fontSize: 11,
+                            fontSize: 10.5,
                             color: OrinColor.ink3,
                           ),
                         ),
@@ -209,15 +280,14 @@ class _Row<T> extends StatelessWidget {
                   ],
                 ),
               ),
-              if (item.selected)
-                Padding(
-                  padding: const EdgeInsets.only(left: OrinSpace.x2),
-                  child: OrinIcon(
-                    OrinIcons.check,
-                    size: 16,
-                    color: OrinColor.brand1,
-                  ),
+              if (widget.selected) ...[
+                const SizedBox(width: 8),
+                OrinIcon(
+                  OrinIcons.check,
+                  size: 14,
+                  color: OrinColor.brand1,
                 ),
+              ],
             ],
           ),
         ),

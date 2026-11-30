@@ -5,6 +5,7 @@ import '../../design/orin_icon.dart';
 import '../../design/orin_icons.dart';
 import '../../design/tokens.dart';
 import '../../data/player_engine.dart';
+import '../../design/orin_overlays.dart';
 
 /// The three sheets the player chrome opens: captions, sleep timer, chapters.
 ///
@@ -20,22 +21,14 @@ Future<T?> _showSheet<T>(
   required Widget body,
 }) {
   final wide = MediaQuery.sizeOf(context).width > 760;
-  return showModalBottomSheet<T>(
+  return showOrinSheet<T>(
     context: context,
-    backgroundColor: Colors.transparent,
-    barrierColor: OrinColor.scrim,
-    isScrollControlled: true,
+    surface: false,
     builder: (context) => Align(
       alignment: wide ? Alignment.center : Alignment.bottomCenter,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: wide ? 460 : double.infinity),
-        child: Container(
-          decoration: BoxDecoration(
-            color: OrinColor.bg1,
-            borderRadius: BorderRadius.circular(OrinRadius.lg),
-            border: Border.all(color: OrinColor.glassEdge),
-            boxShadow: OrinShadow.glass,
-          ),
+        child: OrinPopupSurface(
           padding: const EdgeInsets.fromLTRB(
             OrinSpace.x5,
             OrinSpace.x3,
@@ -387,35 +380,28 @@ String _minutes(Duration d) {
 }
 
 /// A small glass toast used by the player for "timer set", "subtitle on", etc.
-void showPlayerToast(BuildContext context, String message, {String? asset}) {
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  if (messenger == null) return;
-  messenger
-    ..clearSnackBars()
-    ..showSnackBar(
-      SnackBar(
-        duration: const Duration(seconds: 2),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        content: Row(
-          children: [
-            if (asset != null) ...[
-              OrinIcon(asset, size: 15, color: OrinColor.brand1),
-              const SizedBox(width: 8),
-            ],
-            Expanded(
-              child: Text(
-                message,
-                style: OrinType.caption.copyWith(
-                  fontSize: 12,
-                  color: OrinColor.ink,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+/// A short message over the bottom of the screen.
+///
+/// [action] adds a single text button on the right — used by the download
+/// cancel to offer an undo. A toast with no way to act is the right default;
+/// this is the one place where the action is the whole point.
+void showPlayerToast(
+  BuildContext context,
+  String message, {
+  String? asset,
+  String? action,
+  VoidCallback? onAction,
+}) {
+  // One implementation for the whole app: the glass pill in orin_overlays.dart.
+  // The player used to build a transparent `SnackBar` with a bare `Row` inside,
+  // so "Added to queue" arrived as loose white text with no surface at all.
+  showOrinToast(
+    context,
+    message,
+    asset: asset,
+    action: action,
+    onAction: onAction,
+  );
 }
 
 /// Re-exported so the watch page does not need a second import for the engine

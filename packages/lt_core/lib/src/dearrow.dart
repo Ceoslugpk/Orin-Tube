@@ -42,35 +42,81 @@ class DeArrowClient {
       final res = await transport.send('GET', uri);
       if (!res.ok) return const DeArrowResult(original: true);
       final json = res.json;
-      final titles =
-          (json['titles'] as List? ?? const []).whereType<Map>().toList();
-      final thumbs =
-          (json['thumbnails'] as List? ?? const []).whereType<Map>().toList();
-      titles.sort((a, b) =>
-          ((b['votes'] ?? 0) as num).compareTo((a['votes'] ?? 0) as num),);
-      thumbs.sort((a, b) =>
-          ((b['votes'] ?? 0) as num).compareTo((a['votes'] ?? 0) as num),);
-
-      final bestTitle = titles.isEmpty ? null : titles.first;
-      final bestThumb = thumbs.isEmpty ? null : thumbs.first;
-      final votes = bestTitle == null
-          ? 0
-          : int.tryParse('${bestTitle['votes'] ?? 0}') ?? 0;
-
+      final best = pickBranding(json, videoId: videoId);
+      final votes = best.titleVotes;
       return DeArrowResult(
-        title: bestTitle != null && votes >= minVotes
-            ? bestTitle['title'] as String?
-            : null,
-        thumbnailUrl: bestThumb != null
-            ? 'https://dearrow-thumb.ajay.app/api/v1/getThumbnail'
-                '?videoID=$videoId&time=${bestThumb['timestamp'] ?? 0}'
-            : null,
+        title: best.title != null && votes >= minVotes ? best.title : null,
+        thumbnailUrl: best.thumbnailUrl,
         titleVotes: votes,
-        original: bestTitle == null,
+        original: best.title == null,
       );
     } catch (_) {
       return const DeArrowResult(original: true);
     }
+  }
+
+  /// Which submission wins — pure, so it can be tested without a network.
+  ///
+  /// Two rules the naive "sort by votes and take the first" gets wrong:
+  ///
+  ///  * `original: true` entries are what YouTube already shows. Letting one
+  ///    win throws away a real community title, so non-original entries are
+  ///    preferred at equal votes.
+  ///  * zero-vote entries are guesses. The branding API happily returns
+  ///    "The video is unavailable" with 0 votes, and that must never replace a
+  ///    real title. A moderator-locked entry is the only exception, because
+  ///    locked means approved.
+  static DeArrowResult pickBranding(
+    Map<String, dynamic> json, {
+    String videoId = '',
+  }) {
+    const locked = 1 << 30;
+
+    Map? pick(List<dynamic> raw, bool needsTimestamp) {
+      Map? best;
+      var bestScore = -1;
+      for (final m in raw.whereType<Map>()) {
+        if (needsTimestamp) {
+          final ts = m['timestamp'];
+          if (ts is! num || ts < 0) continue;
+        }
+        final isOriginal = m['original'] == true;
+        final votes = (m['votes'] as num?)?.toInt() ?? 0;
+        final isLocked = m['locked'] == true;
+        if (isOriginal && !isLocked) {
+          // Original only wins when nothing else was submitted at all.
+          if (best == null && votes > 0) {
+            best = m;
+            bestScore = 0;
+          }
+          continue;
+        }
+        if (!isLocked && votes < 1) continue;
+        final score = isLocked ? locked : votes;
+        if (score > bestScore) {
+          best = m;
+          bestScore = score;
+        }
+      }
+      return best;
+    }
+
+    final titleMap = pick((json['titles'] as List?) ?? const [], false);
+    final thumbMap = pick((json['thumbnails'] as List?) ?? const [], true);
+    final title = (titleMap?['title'] as String?)?.trim();
+
+    return DeArrowResult(
+      title: title == null || title.isEmpty || titleMap?['original'] == true
+          ? null
+          : title,
+      thumbnailUrl: thumbMap == null
+          ? null
+          : 'https://dearrow-thumb.ajay.app/api/v1/getThumbnail'
+              '?videoID=${Uri.encodeQueryComponent(videoId)}'
+              '&time=${(thumbMap['timestamp'] as num).toStringAsFixed(3)}',
+      titleVotes: (titleMap?['votes'] as num?)?.toInt() ?? 0,
+      original: titleMap == null,
+    );
   }
 }
 

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'media_widgets.dart' show videoGridColumns;
 import 'tokens.dart';
 
 /// Skeleton loading, everywhere.
@@ -274,6 +275,105 @@ class SliverSkeletonList extends StatelessWidget {
       );
 }
 
+/// A grid of card-shaped placeholders that mirrors [VideoGrid] exactly.
+///
+/// The old loading state was one full-width box, which on a 1180 px window is a
+/// 664 px tall rectangle — a giant grey slab that says "something is loading"
+/// and nothing else. A placeholder should be the size of the thing it stands in
+/// for, so the grid arrives where the grey was: same column count, same cell
+/// extent, same gaps.
+class SliverSkeletonGrid extends StatelessWidget {
+  const SliverSkeletonGrid({
+    super.key,
+    this.count = 8,
+    this.topPadding = 0,
+  });
+
+  final int count;
+
+  /// Extra space above the grid, for pages that draw a chip row first.
+  final double topPadding;
+
+  @override
+  Widget build(BuildContext context) {
+    return SliverPadding(
+      padding: EdgeInsets.fromLTRB(
+        OrinSpace.x4,
+        OrinSpace.x2 + topPadding,
+        OrinSpace.x4,
+        0,
+      ),
+      sliver: SliverLayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.crossAxisExtent;
+          final columns = videoGridColumns(width);
+          const gap = 20.0;
+          final cell =
+              ((width - gap * (columns - 1)) / columns).clamp(1.0, width);
+          return SliverGrid(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              mainAxisSpacing: gap,
+              crossAxisSpacing: gap,
+              // 16:9 art + the two title lines and the meta line, exactly as
+              // VideoGrid sizes a real card.
+              mainAxisExtent: cell * 9 / 16 + 72,
+            ),
+            delegate: SliverChildBuilderDelegate(
+              (context, i) => const SkeletonVideoCard(),
+              childCount: count,
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// The chip row every feed starts with, as a sliver, with the gap the old one
+/// did not have.
+///
+/// The bug it fixes: a 38–40 dp chip strip sat directly on top of the cards with
+/// no space between them, so the first row of thumbnails appeared to be glued to
+/// the filter pills. It now owns its height *and* the space underneath it.
+class SliverChipStrip extends StatelessWidget {
+  const SliverChipStrip({
+    super.key,
+    required this.children,
+    this.gapBelow = OrinSpace.x3,
+    this.padding = const EdgeInsets.symmetric(horizontal: OrinSpace.x4),
+  });
+
+  final List<Widget> children;
+  final double gapBelow;
+  final EdgeInsets padding;
+
+  /// 46 dp: a 30 dp pill has 8 dp of breathing room above and below, which is
+  /// what makes the strip read as its own band instead of a sticker on the grid.
+  static const height = 46.0;
+
+  @override
+  Widget build(BuildContext context) => SliverToBoxAdapter(
+        child: Padding(
+          padding: EdgeInsets.only(bottom: gapBelow),
+          child: SizedBox(
+            height: height,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: padding,
+              physics: const BouncingScrollPhysics(),
+              children: [
+                for (var i = 0; i < children.length; i++) ...[
+                  if (i > 0) const SizedBox(width: OrinSpace.x2),
+                  Center(child: children[i]),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+}
+
 /// A channel header: avatar, name, stats, then a row of videos.
 class SkeletonChannelHeader extends StatelessWidget {
   const SkeletonChannelHeader({super.key});
@@ -386,7 +486,9 @@ class SkeletonComments extends StatelessWidget {
                           ),
                           const SizedBox(height: 8),
                           SkeletonLine(
-                              widthFactor: .78 + (i % 2) * .12, height: 10,),
+                            widthFactor: .78 + (i % 2) * .12,
+                            height: 10,
+                          ),
                         ],
                       ),
                     ),
@@ -417,7 +519,10 @@ class SkeletonHistoryList extends StatelessWidget {
                 child: Row(
                   children: [
                     const SkeletonBox(
-                        width: 132, height: 74, radius: OrinRadius.sm,),
+                      width: 132,
+                      height: 74,
+                      radius: OrinRadius.sm,
+                    ),
                     const SizedBox(width: OrinSpace.x3),
                     Expanded(
                       child: Column(
@@ -426,7 +531,9 @@ class SkeletonHistoryList extends StatelessWidget {
                           const SkeletonLine(widthFactor: .9, height: 11),
                           const SizedBox(height: 7),
                           SkeletonLine(
-                              widthFactor: .45 - (i % 2) * .1, height: 9,),
+                            widthFactor: .45 - (i % 2) * .1,
+                            height: 9,
+                          ),
                         ],
                       ),
                     ),

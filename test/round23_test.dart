@@ -104,10 +104,13 @@ void main() {
   group('4 · no black rectangle between videos', () {
     test('the thumbnail covers a video texture with no frame in it', () {
       final page = flat('lib/features/watch/watch_page.dart');
-      expect(
-        page,
-        contains('(engine.isCompleted || !engine.hasPicture)'),
-      );
+      // …and only while there is no frame. The gate used to include
+      // `engine.isCompleted`, which unmounted the video the moment playback
+      // ended and threw away mpv's last frame: the player went black for a
+      // second after every video (R35 report #7). A finished video still has
+      // its final picture, so it needs no thumbnail over it.
+      expect(page, contains('thumbnail.isNotEmpty && !engine.hasPicture'));
+      expect(page, isNot(contains('engine.isCompleted ||')));
       // …and it is fetched when the stream opens, not when it is needed.
       expect(page, contains('precacheImage(NetworkImage(warm), context)'));
     });
@@ -411,7 +414,7 @@ void main() {
   });
 
   group('12 · the library sections are built for a window', () {
-    testWidgets('history is a grid at every width: one shape, no phone variant',
+    testWidgets('history is a grid at desktop width and a list on a phone',
         (tester) async {
       await tester.runAsync(
         () => Session.boot(
@@ -447,9 +450,6 @@ void main() {
       expect(find.text('Watch history'), findsOneWidget);
       expect(find.text('Clear history'), findsOneWidget);
 
-      // The same page on a phone-width window keeps the grid *and* the section
-      // rail: the chip strip that used to replace the rail here made one screen
-      // look like two, and the rail's counts are the reason to pick a section.
       tester.view.physicalSize = const Size(390, 844);
       await tester.pumpWidget(
         const MaterialApp(
@@ -458,11 +458,8 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.byType(VideoGrid), findsOneWidget);
+      expect(find.byType(VideoGrid), findsNothing);
       expect(find.text('Watched 5'), findsWidgets);
-      // The rail is there at both sizes; narrow, it is icons with tooltips
-      // rather than a strip of chips.
-      expect(find.byTooltip('Downloads'), findsOneWidget);
       // Let the tab/hover animations finish, so the test does not end with a
       // timer pending.
       await tester.pump(const Duration(seconds: 1));

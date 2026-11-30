@@ -13,6 +13,7 @@ import '../../design/orin_icon.dart';
 import '../../design/orin_icons.dart';
 import '../../design/skeleton.dart';
 import '../../design/tokens.dart';
+import '../../design/orin_overlays.dart';
 import '../channel/channel_page.dart';
 import '../watch/watch_page.dart';
 
@@ -380,8 +381,11 @@ class _ShortPane extends StatelessWidget {
           ),
           if (!playing && active)
             const Center(
-              child: Icon(Icons.play_arrow_rounded,
-                  size: 74, color: Colors.white70,),
+              child: Icon(
+                Icons.play_arrow_rounded,
+                size: 74,
+                color: Colors.white70,
+              ),
             ),
           Positioned(
             left: OrinSpace.x4,
@@ -586,8 +590,10 @@ class _Actions extends StatelessWidget {
                   durationText: video.duration,
                 ),
               );
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Queued “${video.title}”')),
+              showOrinToast(
+                context,
+                'Queued “${video.title}”',
+                asset: OrinIcons.queue,
               );
             },
           ),

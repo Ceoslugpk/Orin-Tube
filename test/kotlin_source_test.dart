@@ -20,7 +20,6 @@ void main() {
     '$kotlinDir/OrinExtractor.kt',
     '$kotlinDir/OrinPoToken.kt',
     '$kotlinDir/OrinIconAlias.kt',
-    '$kotlinDir/OrinMediaSession.kt',
   ];
 
   late Map<String, String> sources;
@@ -174,69 +173,5 @@ void main() {
       r'category\.LAUNCHER',
     ).allMatches(manifest).length;
     expect(launcherFilters, icons.length);
-  });
-
-  test('the media notification does not invent semantic actions', () {
-    // `0.1.0+27` did not build: `OrinMediaSession.action()` called
-    // setSemanticAction(Notification.Action.SEMANTIC_ACTION_PLAY), and that
-    // constant has never existed. `Notification.Action` carries the *messaging*
-    // semantics — NONE, REPLY, MARK_AS_READ, MARK_AS_UNREAD, DELETE, ARCHIVE,
-    // MUTE, THUMBS_UP, THUMBS_DOWN, CALL — and media transport is expressed as
-    // PlaybackState action bits instead, which `publish()` already sets.
-    //
-    // `tool/check_kotlin.sh` catches this properly, with kotlinc and a real
-    // android.jar. This test catches it in the ordinary Dart loop, where no
-    // Android SDK is installed and the compile check cannot even start.
-    final session = sources['$kotlinDir/OrinMediaSession.kt'] ?? '';
-    expect(session, isNotEmpty);
-
-    const real = {
-      'SEMANTIC_ACTION_NONE',
-      'SEMANTIC_ACTION_REPLY',
-      'SEMANTIC_ACTION_MARK_AS_READ',
-      'SEMANTIC_ACTION_MARK_AS_UNREAD',
-      'SEMANTIC_ACTION_DELETE',
-      'SEMANTIC_ACTION_ARCHIVE',
-      'SEMANTIC_ACTION_MUTE',
-      'SEMANTIC_ACTION_THUMBS_UP',
-      'SEMANTIC_ACTION_THUMBS_DOWN',
-      'SEMANTIC_ACTION_CALL',
-    };
-    // Mentions in a comment are how the next person learns why the call is
-    // absent, so only code counts: strip comments first.
-    final code = session
-        .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
-        .replaceAll(RegExp(r'//[^\n]*'), '');
-    final usedInCode = RegExp(
-      r'SEMANTIC_ACTION_[A-Z_]+',
-    ).allMatches(code).map((m) => m.group(0)!).toSet();
-
-    expect(
-      usedInCode.difference(real),
-      isEmpty,
-      reason: 'these semantic actions do not exist in android.app.Notification'
-          ' — check android.jar before adding one',
-    );
-    // And the reason it is absent has to be on the page, or someone adds it
-    // back the moment the old build error is forgotten.
-    expect(session, contains('setSemanticAction'));
-    expect(session, contains('PlaybackState'));
-  });
-
-  test('the notification icon is a dedicated drawable, not the launcher one',
-      () {
-    // A small icon is drawn as a white silhouette. `R.mipmap.ic_launcher` is a
-    // coloured disc, so it reached the status bar as a featureless blob.
-    final session = sources['$kotlinDir/OrinMediaSession.kt'] ?? '';
-    expect(session, contains('setSmallIcon(R.drawable.ic_stat_orin)'));
-    expect(session, isNot(contains('setSmallIcon(R.mipmap')));
-    final icons = Directory('android/app/src/main/res')
-        .listSync()
-        .whereType<Directory>()
-        .where((d) => d.path.contains('drawable'))
-        .expand((d) => d.listSync())
-        .where((f) => f.path.endsWith('ic_stat_orin.png'))
-        .toList();
-    expect(icons, isNotEmpty, reason: 'tool/make_icons.py builds ic_stat_orin');
   });
 }

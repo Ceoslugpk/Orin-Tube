@@ -33,8 +33,10 @@ class PlatformPip {
 
   /// Enters Android PiP. Returns `false` when the device refuses (older API,
   /// low RAM, or a manifest that lost the flag) so the caller can fall back.
-  static Future<bool> enter(
-      {int aspectWidth = 16, int aspectHeight = 9,}) async {
+  static Future<bool> enter({
+    int aspectWidth = 16,
+    int aspectHeight = 9,
+  }) async {
     if (!await isSupported()) return false;
     try {
       final ok = await _channel.invokeMethod<bool>('enter', {

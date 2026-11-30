@@ -1,44 +1,58 @@
 import 'dart:async';
+
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'dart:io' show Platform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:lt_core/lt_core.dart' as core;
 import 'package:media_kit_video/media_kit_video.dart' as mk;
+import 'package:window_manager/window_manager.dart';
 
-import '../../data/buffer_range.dart';
+import '../../app/typing_guard.dart';
+import '../../data/channel_logos.dart';
+import '../../data/diagnostics.dart';
 import '../../data/models.dart';
+import '../../data/network_guard.dart';
+import '../../data/network_status.dart';
+import '../../design/focus_ring.dart';
 import '../../data/player_engine.dart';
 import '../../data/captions.dart';
 import '../../data/sponsor_skip.dart';
 import '../../data/player_surface.dart';
-import '../../data/quality_menu.dart';
+import '../../data/stream_policy.dart';
 import '../../data/repeat.dart';
+import '../../data/stream_recovery.dart';
+import '../../data/orin_api.dart';
 import '../../data/session.dart';
 import '../../data/playback_host.dart';
 import '../../data/playback_queue.dart';
 import '../../data/platform_pip.dart';
+import 'download_activity.dart';
 import 'download_sheet.dart';
-import 'gesture_policy.dart';
-import 'chrome_visibility.dart';
-import 'rotation_policy.dart';
-import 'playback_cluster.dart';
 import 'player_chrome_button.dart';
-import 'scrub_bar.dart';
 import 'player_gestures.dart';
-import 'player_insets.dart';
-import 'player_menu.dart';
-import 'player_status_overlays.dart';
+import 'volume_control.dart';
+import 'related_paging.dart';
 import 'player_shortcuts.dart';
+import 'download_pill.dart';
+import 'player_menu.dart';
 import 'player_sheets.dart';
 import 'queue_sheet.dart';
 import 'autoplay_overlay.dart';
+import '../../app/header_bar.dart';
+import '../../app/shortcuts_sheet.dart';
+import '../../app/shell.dart';
 import '../../design/media_widgets.dart';
 import '../../design/skeleton.dart';
 import '../../design/orin_glass.dart';
 import '../../design/orin_icon.dart';
 import '../../design/orin_icons.dart';
 import '../../design/tokens.dart';
+import '../library/library_page.dart';
 import '../channel/channel_page.dart';
+import '../../design/orin_overlays.dart';
 import '../../data/orin_links.dart' show watchUrl;
 
 /// Watch page.
@@ -53,6 +67,7 @@ class WatchPage extends StatefulWidget {
     required this.videoId,
     this.initial,
     this.startAt,
+    this.initialFullscreen = false,
   });
 
   final String videoId;
@@ -62,37 +77,136 @@ class WatchPage extends StatefulWidget {
   /// if somebody sent you a link to 12:04, that is what they meant.
   final Duration? startAt;
 
+  /// Open straight into fullscreen — what the mini player's fullscreen button
+  /// means. Entering fullscreen there expands the *video*, not just the window.
+  final bool initialFullscreen;
+
   @override
   State<WatchPage> createState() => _WatchPageState();
 }
 
 class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
-  final _engine = PlayerEngine();
+  /// The app's single engine — never created here, never disposed here.
+  late final PlayerEngine _engine = PlaybackHost.instance.acquire()
+    ..setVideoOutput(Session.library.settings.videoOutput);
 
   core.StreamInfo? _info;
   List<core.SponsorSegment> _segments = const [];
   core.VideoDescription? _description;
   List<Video> _related = const [];
+
+  /// The token for the next page of the up-next shelf, or null when YouTube has
+  /// none left. The shelf used to be `_related.take(12)` — twelve rows and a
+  /// dead end, in a sidebar built to be scrolled.
+  String? _relatedNext;
+  bool _loadingRelated = false;
+  final ScrollController _upNextScroll = ScrollController();
+
+  /// The watched video's channel logo, from the same /next response that fills
+  /// "Up next". It used to be a coloured circle with a letter in it.
+  String _ownerAvatar = '';
   List<core.CommentItem> _comments = const [];
   String? _commentsPage;
   ({int likes, int dislikes, double rating})? _ryd;
 
+  /// Community title/thumbnail for this video, when the DeArrow setting is on.
+  core.DeArrowResult? _deArrow;
+
   bool _loading = true;
   String? _error;
 
-  /// Touch lock: the picture ignores taps and gestures until it is unlocked.
-  /// Runtime only — a lock is per-video, not a preference.
-  bool _locked = false;
+  /// One automatic re-resolve per page, for the stale-link case only.
+  ///
+  /// A signed googlevideo URL that expired between being resolved and being
+  /// opened is not a broken video; it is a URL with a birthday. See
+  /// `isStaleStreamLink` — one retry, then the error card is honest.
+  bool _freshLinkRetried = false;
 
-  /// Where the next open should start, when it is not the usual resume point —
-  /// a quality change reopens the stream and must not jump to the start.
-  Duration? _pendingStart;
+  /// Touch lock: the picture ignores every gesture until it is turned off.
+  ///
+  /// Not a setting — it is a mode you enter for one video, because the reason to
+  /// lock the controls (a phone in a pocket, a child holding it) ends when the
+  /// video does.
+  bool _locked = false;
   bool _showChrome = true;
   bool _descriptionExpanded = false;
   bool _commentsOpen = false;
   bool _loadingComments = false;
   bool _fullscreen = false;
   bool _saved = false;
+
+  /// Anchors for the floating player menus: the control bar is what a keyboard
+  /// shortcut anchors to, since there is no pressed button to use.
+  final GlobalKey _barKey = GlobalKey();
+
+  /// The page's own box, so an anchor's global position can be turned into a
+  /// position inside this page.
+  final GlobalKey _bodyKey = GlobalKey();
+
+  /// The open player menu, if any.
+  _OpenMenu? _menu;
+  Completer<Object?>? _menuCompleter;
+
+  /// Shows a floating card above [anchor] and completes with the pick.
+  ///
+  /// Deliberately a widget in this page rather than an `OverlayEntry`: an entry
+  /// inserted from this route built, laid out, and then painted nothing at all
+  /// in the release build, while the same entry inserted from the shell painted
+  /// fine. A card parented to the page has no such failure mode, keeps the
+  /// picture behind it live, and closes with the page.
+  Future<T?> _showMenu<T>(
+    BuildContext anchor, {
+    required String title,
+    required List<PlayerMenuItem<T>> items,
+    String? note,
+    double width = 264,
+  }) {
+    final host = _bodyKey.currentContext?.findRenderObject() as RenderBox?;
+    final box = anchor.findRenderObject() as RenderBox?;
+    if (host == null || box == null || !box.hasSize) {
+      return Future<T?>.value();
+    }
+
+    final anchorRect = Rect.fromPoints(
+      box.localToGlobal(Offset.zero),
+      box.localToGlobal(box.size.bottomRight(Offset.zero)),
+    ).shift(-host.localToGlobal(Offset.zero));
+
+    _closeMenu(null);
+    final completer = Completer<Object?>();
+    _menuCompleter = completer;
+
+    // Always upwards. See `placePlayerMenu`: the rule lives in one place so a
+    // test can hold it to account.
+    final spot = placePlayerMenu(
+      anchor: anchorRect,
+      host: host.size,
+      preferredWidth: width,
+    );
+    final card = PlayerMenuCard<T>(
+      title: title,
+      note: note,
+      items: items,
+      width: spot.width,
+      maxHeight: spot.maxHeight,
+      onPick: (v) => _closeMenu(v),
+    );
+    setState(() {
+      _menu = _OpenMenu(card: card, left: spot.left, bottom: spot.bottom);
+    });
+    return completer.future.then((v) => v as T?);
+  }
+
+  void _closeMenu([Object? value]) {
+    final completer = _menuCompleter;
+    _menuCompleter = null;
+    if (completer != null && !completer.isCompleted) completer.complete(value);
+    if (_menu != null && mounted) setState(() => _menu = null);
+  }
+
+  /// Quality the user picked in the player, or null for "auto". Kept on the page
+  /// so the menu can tick the right row and so a reload keeps the choice.
+  int? _qualityOverride;
   double _dim = 0;
 
   /// The rate to come back to after a hold-to-2x, or null when not holding.
@@ -105,6 +219,8 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
   VoidCallback? _pendingAdvance;
   String _nextTitle = '';
   String _nextChannel = '';
+  String _nextThumb = '';
+  int _nextQueued = 0;
 
   /// Set when the engine was handed to [PlaybackHost]; dispose must then leave
   /// it alone.
@@ -117,74 +233,112 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _engine.addListener(_onEngine);
+    // The action pills are all *readings of the library*: Saved, the download
+    // label and its percentage. Without these two listeners the page only
+    // repainted when the player ticked, so a download that finished while you
+    // were watching kept saying "Queued" until you left the page — the stale
+    // label in the bug report.
+    Session.library.addListener(_onLibrary);
     _engine.onCompleted = _onCompleted;
+    HardwareKeyboard.instance.addHandler(_onKeyEvent);
+    _upNextScroll.addListener(_maybeLoadRelated);
     // Whatever is playing is the queue's current item, whether it came from the
     // queue, a link, or a recommendation. setCurrent is a no-op when the id is
     // already current, so this is safe on every open.
     PlaybackQueue.instance.setCurrent(widget.videoId);
-    _load();
+    // This page now owns the playback. The mini player is metadata over the
+    // shared engine, and if it is not cleared here it keeps announcing the
+    // *previous* video — which is the report: play in the mini player, search,
+    // play something else, close it, and the card is still there with the old
+    // video. Clearing is metadata only; the engine is untouched.
+    if (PlaybackHost.instance.info?.videoId != widget.videoId) {
+      PlaybackHost.instance.release();
+    }
+    // Coming back from the mini player: the engine is already playing this very
+    // video, at this very second. Resolving the stream again would stop it,
+    // buffer, and start over — the opposite of what expanding means. So the page
+    // adopts what is running and only fetches the surfaces around it.
+    // ...and the engine has not already failed. Adopting a dead engine was the
+    // other half of the stale-link bug: the page showed its error and no retry
+    // could clear it, because the failure belonged to the engine it inherited.
+    final inherited = PlaybackHost.instance.engine;
+    final running = PlaybackHost.instance.info?.videoId == widget.videoId &&
+        inherited != null &&
+        _engine.hasStream &&
+        _engine.error == null &&
+        !_engine.isCompleted;
+    if (running) {
+      _adoptRunning();
+    } else {
+      _load();
+    }
+    if (widget.initialFullscreen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_fullscreen) _toggleFullscreen();
+      });
+    }
+  }
+
+  /// Take over a playback that is already running in the shared engine.
+  void _adoptRunning() {
+    final host = PlaybackHost.instance;
+    final info = host.info;
+    _info = info;
+    _adopted = true;
+    _loading = false;
+    _saved = info != null && Session.library.isSaved(info.videoId);
+    // The page keeps the engine; nothing else may "release" it out from under
+    // us while we are the ones painting it.
+    host.release();
+    host.adopt(_engine, info: info, thumbnail: host.thumbnail);
+    setState(() {});
+    unawaited(_loadExtras());
+    _scheduleHide();
   }
 
   /// Background pause. Only `paused`/`hidden` count — `inactive` fires when a
   /// dialog or a notification shade appears, and pausing for that would stop
   /// the video every time the user pulled down the shade.
-  /// True when the device turning is what put the player in fullscreen, so
-  /// turning it back is allowed to take it out again. A fullscreen the person
-  /// asked for stays until they leave it.
-  bool _fullscreenByRotation = false;
-
+  /// Turning the phone sideways is the oldest way of asking for fullscreen.
+  ///
+  /// `didChangeMetrics` fires for every window metric change (keyboard, split
+  /// screen, desktop resize), so the actual decision is made after the frame,
+  /// from the orientation the *page* ended up with — and only on a phone, where
+  /// the window is the screen.
   @override
   void didChangeMetrics() {
-    final view = View.maybeOf(context);
-    if (view == null) return;
-    final size = view.physicalSize / view.devicePixelRatio;
-    final landscape = size.width > size.height;
-    // A desktop window is not a phone held sideways: resizing a window must not
-    // throw the player into fullscreen.
-    if (_desktop) return;
-    final action = rotationAction(
-      landscape: landscape,
-      orientation: Session.library.settings.fullscreenOrientation,
-      fullscreen: _fullscreen,
-      byRotation: _fullscreenByRotation,
-    );
-    switch (action) {
-      case RotationAction.none:
-        return;
-      case RotationAction.enterFullscreen:
-        _fullscreenByRotation = true;
-        _toggleFullscreen();
-      case RotationAction.exitFullscreen:
-        _fullscreenByRotation = false;
-        _toggleFullscreen();
-    }
+    super.didChangeMetrics();
+    if (!Session.library.settings.autoFullscreen) return;
+    if (kIsWeb) return;
+    final mobile = !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+    if (!mobile) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final landscape =
+          MediaQuery.maybeOrientationOf(context) == Orientation.landscape;
+      if (landscape && !_fullscreen) _toggleFullscreen();
+    });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final leaving =
+    final background =
         state == AppLifecycleState.paused || state == AppLifecycleState.hidden;
-
-    if (!Session.library.settings.pauseOnBackground) {
-      // Background playback: keep the sound and drop the picture. The video
-      // player is a GL surface nobody is looking at, and on a phone it is the
-      // difference between an hour of audio and twenty minutes of battery.
-      if (leaving && _engine.isPlaying) {
-        unawaited(_engine.setAudioOnly(true));
-        _audioOnlyForBackground = true;
-      } else if (!leaving && _audioOnlyForBackground) {
-        _audioOnlyForBackground = false;
-        unawaited(_engine.setAudioOnly(false));
-      }
-      return;
+    // Leaving the app is when the media card earns its keep: Android should not
+    // show a notification for a video the user is already looking at, but the
+    // moment the app is backgrounded the card is the only way back to the
+    // player. The notification permission (Android 13+) is asked for then, not
+    // at launch.
+    if (background && _engine.hasStream && !_engine.isCompleted) {
+      unawaited(PlaybackHost.instance.publishCard(askPermission: true));
     }
-
-    if (leaving && _engine.isPlaying) _engine.pause();
+    if (!Session.library.settings.pauseOnBackground) return;
+    if (background) {
+      if (_engine.isPlaying) _engine.pause();
+    }
   }
-
-  /// True when the video track was dropped because the app went away, so coming
-  /// back knows to put it back. A user who chose audio-only keeps it.
-  bool _audioOnlyForBackground = false;
 
   @override
   void dispose() {
@@ -192,14 +346,13 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     _hideTimer?.cancel();
     _historyTimer?.cancel();
     _countdownTimer?.cancel();
+    _upNextScroll.dispose();
+    HardwareKeyboard.instance.removeHandler(_onKeyEvent);
     _engine.removeListener(_onEngine);
-    if (!_adopted) {
-      // The page is going away for good, so the card goes with it. When playback
-      // was handed to the mini player, `_adopted` is true and the host owns the
-      // broadcast from here on.
-      unawaited(PlaybackHost.instance.broadcast.shut());
-      _engine.dispose();
-    }
+    Session.library.removeListener(_onLibrary);
+    // The engine outlives the page; only its *playback* is ours to end.
+    _engine.onCompleted = null;
+    if (!_adopted) unawaited(_engine.close());
     if (_fullscreen) {
       SystemChrome.setPreferredOrientations(DeviceOrientation.values);
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -207,20 +360,65 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  /// Back from the player: out of fullscreen first, then *into the mini player*.
+  ///
+  /// Leaving the page used to stop playback, so the only way to keep listening
+  /// while you look at the feed was the small picture-in-picture button. Back is
+  /// what people actually press, and every player they have used — YouTube on
+  /// the web, every phone app — turns that into the mini player. Stopping is
+  /// still one click away: the card's ×.
+  void _goBack() {
+    if (_fullscreen) {
+      _toggleFullscreen();
+      return;
+    }
+    if (_info != null) {
+      unawaited(_minimise());
+      return;
+    }
+    final nav = Navigator.of(context);
+    if (nav.canPop()) {
+      nav.pop();
+      return;
+    }
+    // Nothing to pop: the player is the first route (a deep link at launch, or a
+    // queue that replaced the shell). `maybePop` did nothing in that case, which
+    // is why the back button looked broken. Leave for Home explicitly.
+    nav.pushReplacement(
+      MaterialPageRoute<void>(builder: (_) => const OrinShell()),
+    );
+  }
+
   void _onEngine() {
     if (!mounted) return;
-    // The screen stays on while something is playing, and goes back to its own
-    // timeout the moment it is not — a flag set once at open would keep the
-    // display awake through a paused video forever.
-    unawaited(
-      PlaybackHost.instance.broadcast.audio.setKeepAwake(_engine.isPlaying),
-    );
+    _retryStaleLink();
     setState(() {});
     // Persist watch progress every ~10 s of playback, not on every tick.
     _historyTimer ??= Timer(const Duration(seconds: 10), () {
       _historyTimer = null;
       _saveHistory();
     });
+  }
+
+  /// The failure that is a retry, not an error.
+  ///
+  /// `PlayerEngine` surfaces mpv's own words — `video: Failed to open
+  /// https://rr2---sn-….googlevideo.com/videoplayback?expire=…` — and this page
+  /// used to paint that string in the error card, raw, over a black picture.
+  /// It reaches the listener asynchronously, so it cannot be caught by the
+  /// `await _engine.open(...)` above: this is the only place that sees it in
+  /// time to do something better than apologise.
+  ///
+  /// What it does: asks for a freshly resolved stream and re-opens, and says so
+  /// in a toast. Once. A second failure is a real failure and gets the card.
+  void _retryStaleLink() {
+    if (_freshLinkRetried || _loading || !mounted) return;
+    final message = _engine.error;
+    if (!isStaleStreamLink(message)) return;
+    _freshLinkRetried = true;
+    recordStaleLinkRetry(where: 'watch', error: message);
+    _toast(staleLinkToast);
+    unawaited(_load(refresh: true));
   }
 
   void _saveHistory() {
@@ -248,7 +446,13 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
       _error = null;
     });
     try {
+      // Timed, not guessed: the resolution round-trip is the app's best sample
+      // of how fast this connection actually is right now.
+      final startedAt = DateTime.now();
       final info = await Session.api.streams(widget.videoId, refresh: refresh);
+      NetworkStatus.instance.reportSuccess(
+        latency: DateTime.now().difference(startedAt),
+      );
       final settings = Session.library.settings;
       final segments = settings.skipSponsor
           ? await Session.api.sponsors(
@@ -263,40 +467,45 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
           : SponsorSkipMode.off;
       _info = info;
       _segments = segments;
+      // Warm the thumbnail: it is the cover art the player falls back to when
+      // there is no decoded frame (start of a new stream, end of the last one).
+      // Fetching it at that moment is what made the fallback arrive late, after a
+      // visible black gap.
+      final warm = info.thumbnails.isEmpty ? '' : info.thumbnails.last;
+      if (warm.isNotEmpty && mounted) {
+        unawaited(
+          precacheImage(NetworkImage(warm), context).catchError((_) {}),
+        );
+      }
       _saved = Session.library.isSaved(info.videoId);
-
-      // Asked once per open, and only when the limit could change the answer:
-      // the probe is cheap (cached 20 s) but a channel round-trip before the
-      // first frame is not free.
-      final metered =
-          settings.mobileDataLimit ? await Session.net.isMetered() : false;
 
       final saved = Session.library.history
           .where((h) => h.videoId == widget.videoId)
           .firstOrNull;
+      // `canResume`, not `!isFinished`: see HistoryEntry.canResume — the old
+      // test resumed videos at their very last second and the player then sat at
+      // EOF looking broken.
       final resume = settings.keepWatchHistory &&
           settings.rememberPositions &&
           saved != null &&
-          !saved.isFinished;
-      final startAt = _pendingStart ??
-          widget.startAt ??
+          saved.canResume;
+      final startAt = widget.startAt ??
           (resume ? Duration(seconds: saved.positionSeconds) : Duration.zero);
-      _pendingStart = null;
 
       // Two plans: a DASH pair, or one HLS manifest when that is all YouTube
       // offered. The second exists because some sessions return no DASH URLs
       // at all, and mpv plays HLS natively.
       final video = Session.api.pickVideo(
         info,
-        effectiveQualityHeight(
-          maxVideoHeight: settings.maxVideoHeight,
+        // A connection that has been slow all session does not get handed the
+        // 1080p it will not sustain; the user's own cap still wins when lower.
+        resolveMaxHeight(
+          setting: settings.maxVideoHeight,
           dataSaver: settings.dataSaver,
-          // The Android bridge already answers this for downloads
-          // (`NetworkGuard` over `dev.orin.orintube/network`); the ceiling asks
-          // the same question through the same cache. Desktops report
-          // unmetered, which is what they are.
-          onMobileData: metered && settings.mobileDataLimit,
-          mobileDataLimit: settings.mobileDataLimit,
+          slow: NetworkStatus.instance.slow,
+          // Asked of the platform, cached for 20 s: a phone on mobile data gets
+          // 720p unless the user's own cap is lower.
+          metered: await NetworkGuard.shared.isMetered(),
         ),
         codec: settings.codecPreference,
       );
@@ -305,6 +514,9 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
         quality: settings.audioQuality,
       );
       final hls = info.hlsUrl;
+      // The remembered speed, applied before the stream opens so the very first
+      // frame is already at it (the engine sets the rate on both players).
+      if (settings.playbackSpeed > 0) _engine.setSpeed(settings.playbackSpeed);
       if (video != null && audio != null) {
         await _engine.open(
           info,
@@ -327,12 +539,6 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
           'this response has neither a DASH pair nor an HLS manifest',
         );
       }
-      // The setting is applied to every new stream: a filter that only takes
-      // effect after someone opens the menu is a filter that looks broken.
-      unawaited(_engine.setStableVolume(settings.stableVolume));
-      // Background audio follows this engine from now on: the lock screen gets
-      // a card, and its buttons come back as commands.
-      PlaybackHost.instance.broadcast.attach(_engine);
       setState(() => _loading = false);
       _scheduleHide();
 
@@ -348,12 +554,21 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
       // Secondary surfaces load after playback starts — never block the player.
       unawaited(_loadExtras());
     } catch (e) {
+      // A failure that is connectivity, not YouTube, is the one case where the
+      // app can say what is actually wrong — and start watching for recovery.
+      NetworkStatus.instance.reportFailure(e);
       if (!mounted) return;
       setState(() {
-        _error = '$e';
+        _error = NetworkStatus.instance.offline
+            ? 'No connection — the video will play when the network is back'
+            : '$e';
         _loading = false;
       });
     }
+  }
+
+  void _onLibrary() {
+    if (mounted) setState(() {});
   }
 
   // ───────────────────────────────────────────────────────── player sheets ──
@@ -368,12 +583,31 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
 
   double get _downloadProgress => _download?.progress ?? 0;
 
-  void _explainNoAccount() {
+  /// The height of the video track on screen, or null while it is still the
+  /// automatic pick.
+  int? get _currentVideoHeight => _qualityOverride;
+
+  /// The verdict, as this device remembers it.
+  int? get _rating => Session.library.ratingOf(widget.videoId);
+
+  /// A like is a local fact, not a request to Google.
+  ///
+  /// These two buttons used to open a toast explaining that the app has no
+  /// account — honest, but it meant a row of visible controls where two did
+  /// nothing. The count stays the community's (Return YouTube Dislike); the
+  /// thumb records *your* opinion on this device, shows in the pill, and is
+  /// cleared by tapping it again.
+  void _rate(int score) {
+    final next = Session.library.setRating(widget.videoId, score);
+    setState(() {});
     showPlayerToast(
       context,
-      'Likes need a Google account. Orin has none — counts are read from '
-      'Return YouTube Dislike instead.',
-      asset: OrinIcons.info,
+      switch (next) {
+        1 => 'Liked — kept on this device (no account, nothing sent)',
+        -1 => 'Disliked — kept on this device (no account, nothing sent)',
+        _ => 'Rating cleared',
+      },
+      asset: score > 0 ? OrinIcons.like : OrinIcons.dislike,
     );
   }
 
@@ -388,10 +622,9 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     if (at.inSeconds < 5) {
       choice = plain;
     } else {
-      choice = await showModalBottomSheet<String>(
+      choice = await showOrinSheet<String>(
         context: context,
-        backgroundColor: OrinColor.bg1,
-        barrierColor: OrinColor.scrim,
+        maxWidth: 520,
         builder: (sheet) => SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -453,35 +686,110 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _openSpeed() async {
-    final picked = await showSpeedSheet(context, current: _engine.speed);
+  /// Speed, from a floating menu anchored to the speed button.
+  Future<void> _openSpeed(BuildContext anchor) async {
+    final picked = await _showMenu<double>(
+      anchor,
+      title: 'Playback speed',
+      note: 'Applies to this video. Settings → Playback sets the speed new '
+          'videos start at.',
+      items: [
+        for (final v in const [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5])
+          PlayerMenuItem<double>(
+            label: v == 1 ? 'Normal' : '${v % 1 == 0 ? v.toInt() : v}×',
+            detail: v == 1 ? '1× — the speed it was made at' : null,
+            value: v,
+            selected: (_engine.speed - v).abs() < 0.01,
+          ),
+      ],
+    );
     if (!mounted || picked == null) return;
     await _engine.setSpeed(picked);
   }
 
-  Future<void> _openCaptions() async {
+  /// Captions, from a floating menu — not a sheet over the picture.
+  Future<void> _openCaptions(BuildContext anchor) async {
     final captions = _info?.captions ?? const <core.Caption>[];
-    final picked = await showCaptionsSheet(
-      context,
-      captions: captions,
-      current: _engine.caption,
-      onDownload: _downloadCaption,
+    final current = _engine.caption;
+    final picked = await _showMenu<String>(
+      anchor,
+      title: 'Subtitles',
+      note: captions.isEmpty
+          ? 'This video has no caption tracks.'
+          : 'Tracks come from the player response — nothing is re-downloaded.',
+      width: 300,
+      items: [
+        PlayerMenuItem<String>(
+          label: 'Off',
+          value: '',
+          selected: current == null,
+          icon: OrinIcons.x,
+        ),
+        for (final c in captions)
+          PlayerMenuItem<String>(
+            label: c.name.isEmpty ? c.languageCode : c.name,
+            detail: c.isAutoGenerated ? 'Auto-generated' : null,
+            value: c.languageCode,
+            selected: current?.languageCode == c.languageCode,
+            icon: OrinIcons.captions,
+          ),
+        if (current != null)
+          const PlayerMenuItem<String>(
+            label: 'Save this track as a file',
+            detail: 'Writes .vtt next to your other downloads',
+            value: '~download',
+            icon: OrinIcons.download,
+          ),
+      ],
     );
     if (!mounted) return;
-    if (captions.isEmpty) return;
-    await _engine.setCaption(picked);
+    if (picked == '~download') {
+      await _downloadCaption(current!);
+      return;
+    }
+    final caption = captions.where((c) => c.languageCode == picked).firstOrNull;
+    await _engine.setCaption(picked == '' ? null : caption);
     if (!mounted) return;
     showPlayerToast(
       context,
-      picked == null ? 'Subtitles off' : 'Subtitles: ${picked.name}',
+      caption == null ? 'Subtitles off' : 'Subtitles: ${caption.name}',
       asset: OrinIcons.captions,
     );
   }
 
-  Future<void> _openSleep() async {
-    final after = await showSleepSheet(
-      context,
-      remaining: _engine.sleepRemaining,
+  /// Sleep timer, from a floating menu.
+  Future<void> _openSleep(BuildContext anchor) async {
+    final remaining = _engine.sleepRemaining;
+    final after = await _showMenu<Duration>(
+      anchor,
+      title: 'Sleep timer',
+      note: remaining == null
+          ? 'Pauses playback when the time is up — the app stays open.'
+          : '${remaining.inMinutes} min left. Pick a new time to replace it.',
+      items: [
+        if (remaining != null)
+          const PlayerMenuItem<Duration>(
+            label: 'Cancel timer',
+            value: Duration.zero,
+            icon: OrinIcons.x,
+          ),
+        for (final m in const [5, 10, 15, 30, 45, 60, 90, 120])
+          PlayerMenuItem<Duration>(
+            label: m >= 60
+                ? '${m ~/ 60} h${m % 60 == 0 ? '' : ' ${m % 60} min'}'
+                : '$m minutes',
+            value: Duration(minutes: m),
+            icon: OrinIcons.sleep,
+          ),
+        PlayerMenuItem<Duration>(
+          label: 'End of this video',
+          detail: 'Whatever is left of the runtime',
+          value: _engine.duration > _engine.position
+              ? _engine.duration - _engine.position
+              : const Duration(minutes: 1),
+          icon: OrinIcons.sleep,
+        ),
+      ],
     );
     if (!mounted || after == null) return;
     if (after.inSeconds <= 1) {
@@ -492,23 +800,127 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     _engine.setSleepTimer(after);
     showPlayerToast(
       context,
-      'Pausing in ${after.inMinutes} min',
+      'Sleeping in ${after.inMinutes} min',
       asset: OrinIcons.sleep,
     );
   }
 
-  Future<void> _openChapters() async {
+  /// Chapters, from a floating menu.
+  Future<void> _openChapters(BuildContext anchor) async {
     final chapters = _info?.chapters ?? const <core.Chapter>[];
-    if (chapters.isEmpty) return;
-    final at = await showChaptersSheet(
-      context,
-      chapters: chapters,
-      position: _engine.position,
+    if (chapters.isEmpty) {
+      showPlayerToast(context, 'This video has no chapters');
+      return;
+    }
+    final at = await _showMenu<Duration>(
+      anchor,
+      title: 'Chapters',
+      width: 320,
+      items: [
+        for (final c in chapters)
+          PlayerMenuItem<Duration>(
+            label: c.title.isEmpty ? 'Chapter' : c.title,
+            detail: _clock(Duration(seconds: c.startSeconds)),
+            value: Duration(seconds: c.startSeconds),
+            selected: _engine.position.inSeconds >= c.startSeconds &&
+                _engine.position.inSeconds <
+                    (chapters.indexOf(c) + 1 < chapters.length
+                        ? chapters[chapters.indexOf(c) + 1].startSeconds
+                        : _engine.duration.inSeconds),
+          ),
+      ],
     );
     if (!mounted || at == null) return;
     await _engine.seek(at);
     if (!mounted) return;
     if (!_showChrome) _toggleChrome();
+  }
+
+  /// Quality, inside the player.
+  ///
+  /// Re-opening the whole stream for a resolution change would drop the audio
+  /// for a second and restart the picture; only the video track is swapped, at
+  /// the position the audio clock is already at, so the audio never stops.
+  Future<void> _openQuality(BuildContext anchor) async {
+    final info = _info;
+    if (info == null) return;
+    final heights = <int>{};
+    for (final f in info.videoStreams) {
+      final h = int.tryParse(
+        (f.qualityLabel ?? '').replaceAll(RegExp(r'[^0-9]'), ''),
+      );
+      if (h != null && h > 0) heights.add(h);
+    }
+    if (heights.isEmpty) {
+      showPlayerToast(context, 'This video offers one quality only');
+      return;
+    }
+    final sorted = heights.toList()..sort((a, b) => b.compareTo(a));
+    final current = _currentVideoHeight;
+    final picked = await _showMenu<int>(
+      anchor,
+      title: 'Quality',
+      note: 'A higher track costs more data, not more frames. The audio track '
+          'does not change, so there is no gap.',
+      items: [
+        PlayerMenuItem<int>(
+          label: 'Auto',
+          detail:
+              'Best at or below ${Session.library.settings.maxVideoHeight}p',
+          value: -1,
+          selected: current == null,
+        ),
+        for (final h in sorted)
+          PlayerMenuItem<int>(
+            label: '${h}p',
+            detail: _heightNote(h, info),
+            value: h,
+            selected: current == h,
+          ),
+      ],
+    );
+    if (!mounted || picked == null) return;
+    // A dismissed menu is not a choice. Without this guard `null` (the value a
+    // dismiss produces) fell through to "Auto" and swapped the video track at
+    // the current position — which is the report: press the quality button a
+    // second time, the menu closes, and the picture restarts and then stalls.
+    final choice = picked == -1 ? null : picked;
+    final cap = choice ?? Session.library.settings.maxVideoHeight;
+    // Picking 1080p on a video that offers 720p and 1440p used to play 720p and
+    // say 1080p. If the exact height exists, cap to it; otherwise the old
+    // "best up to" behaviour is the honest fallback.
+    final exact = choice == null ? null : exactHeight(sorted, choice);
+    final format = Session.api.pickVideo(
+      info,
+      exact ?? cap,
+      codec: Session.library.settings.codecPreference,
+    );
+    if (format == null) {
+      showPlayerToast(context, 'That quality is not available');
+      return;
+    }
+    setState(() => _qualityOverride = choice);
+    final ok = await _engine.switchVideo(format);
+    if (!mounted) return;
+    showPlayerToast(
+      context,
+      ok
+          ? 'Quality: ${format.qualityLabel ?? 'Auto'}'
+          : 'Could not switch quality',
+      asset: OrinIcons.sliders,
+    );
+  }
+
+  String _heightNote(int height, core.StreamInfo info) {
+    final f = info.videoStreams.where((s) {
+      final h = int.tryParse(
+        (s.qualityLabel ?? '').replaceAll(RegExp(r'[^0-9]'), ''),
+      );
+      return h == height;
+    });
+    if (f.isEmpty) return '';
+    final mb = f.first.megabytes;
+    return mb > 0 ? '≈ ${mb.round()} MB' : '';
   }
 
   /// End of stream. Order matters: the queue is the user's own decision about
@@ -531,6 +943,25 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() => _showChrome = true);
 
+    // An end that arrives seconds after the open is not an end, it is a broken
+    // player (see PlayerEngine.endedImmediately). No countdown, no next video:
+    // say so in Diagnostics and leave the user on the poster with working
+    // controls, which is a much better place to be than in a queue that ends
+    // every video after two seconds.
+    if (_engine.endedImmediately) {
+      Diagnostics.record(
+        'playback',
+        'ended ${_engine.duration.inSeconds}s of video within seconds of '
+            'opening (${widget.videoId}) — audio device or stream failure',
+      );
+      return;
+    }
+
+    // "Do not play the next one" is a setting, not a secret handshake: without
+    // it, a finished video silently started the next and the only way out was
+    // the countdown.
+    if (!Session.library.settings.autoplayNext) return;
+
     final queue = PlaybackQueue.instance;
     // Marked played first: the decision below reads the queue as it will be,
     // not as it was before this video finished.
@@ -552,7 +983,9 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
         if (first != null) {
           _advanceTo(
             title: first.title,
-            channel: '',
+            channel: first.channel,
+            thumbnail: first.thumbnail,
+            queued: (PlaybackQueue.instance.items.length - 1).clamp(0, 99),
             advance: () => _playQueued(first),
           );
           return;
@@ -566,7 +999,9 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
         if (queued != null) {
           _advanceTo(
             title: queued.title,
-            channel: '',
+            channel: queued.channel,
+            thumbnail: queued.thumbnail,
+            queued: (PlaybackQueue.instance.items.length - 1).clamp(0, 99),
             advance: () => _playQueued(queued),
           );
           return;
@@ -577,6 +1012,7 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
         _advanceTo(
           title: next.title,
           channel: next.channel,
+          thumbnail: next.thumbnail,
           advance: () => Navigator.of(context).pushReplacement(
             MaterialPageRoute(
               builder: (_) => WatchPage(videoId: next.id, initial: next),
@@ -595,6 +1031,8 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     required String title,
     required String channel,
     required VoidCallback advance,
+    String thumbnail = '',
+    int queued = 0,
   }) {
     final seconds = Session.library.settings.autoplayCountdown;
     if (seconds <= 0) {
@@ -607,6 +1045,8 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
       _pendingAdvance = advance;
       _nextTitle = title;
       _nextChannel = channel;
+      _nextThumb = thumbnail;
+      _nextQueued = queued;
     });
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
       final left = (_countdownLeft ?? 1) - 1;
@@ -677,12 +1117,15 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     final settings = Session.library.settings;
     try {
       final results = await Future.wait([
-        Session.api.related(widget.videoId),
+        Session.api.relatedFeed(widget.videoId),
         Session.api.description(widget.videoId),
       ]);
       if (!mounted) return;
+      final bundle = results[0] as RelatedBundle;
       setState(() {
-        _related = results[0] as List<Video>;
+        _related = bundle.videos;
+        _relatedNext = bundle.nextPage;
+        _ownerAvatar = bundle.ownerAvatar;
         _description = results[1] as core.VideoDescription;
       });
     } catch (_) {}
@@ -690,6 +1133,49 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
       final ryd = await Session.api.dislikes(widget.videoId);
       if (mounted) setState(() => _ryd = ryd);
     }
+    // DeArrow is fetched here, not in _load: the player must not wait on a
+    // community vote count to start playing.
+    if (settings.useDeArrow) {
+      final branding = await Session.api.dearrow(widget.videoId);
+      if (mounted && (branding.hasTitle || branding.hasThumbnail)) {
+        setState(() => _deArrow = branding);
+      }
+    }
+  }
+
+  /// Pulls the next page of recommendations.
+  ///
+  /// Triggered from the sidebar's scroll position (see [_maybeLoadRelated]) and
+  /// from the footer button in the single-column layout, where there is no
+  /// sidebar to watch.
+  Future<void> _loadMoreRelated() async {
+    final token = _relatedNext;
+    if (token == null || _loadingRelated) return;
+    setState(() => _loadingRelated = true);
+    try {
+      final bundle = await Session.api.relatedMore(widget.videoId, token);
+      if (!mounted) return;
+      setState(() {
+        _related = mergeRelated(_related, bundle.videos);
+        _relatedNext = bundle.nextPage;
+        _loadingRelated = false;
+      });
+    } catch (_) {
+      // A failed page stops the paging rather than offering a button that can
+      // only fail again; the list already on screen is untouched.
+      if (mounted) {
+        setState(() {
+          _relatedNext = null;
+          _loadingRelated = false;
+        });
+      }
+    }
+  }
+
+  void _maybeLoadRelated() {
+    if (!_upNextScroll.hasClients) return;
+    if (_upNextScroll.position.extentAfter > 480) return;
+    unawaited(_loadMoreRelated());
   }
 
   Future<void> _loadComments() async {
@@ -718,51 +1204,142 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     }
   }
 
+  /// The last thing that touched the app: a finger or a mouse.
+  ///
+  /// It decides how long the chrome stays up, because the two inputs disagree.
+  /// A mouse can summon the controls by moving, so 3 s is generous; a finger has
+  /// to tap, so every second the bar covers the picture is a second the picture
+  /// is partly hidden — mobile players settle on 2 s, and so does this.
+  bool _touchInput = false;
+
   void _scheduleHide() {
     _hideTimer?.cancel();
-    // One decision, in `chrome_visibility.dart`, so each clause has a test:
-    // paused, buffering and fullscreen all hold the bar, and so does a pointer
-    // resting on it.
-    final hold = chromeHold(
-      playing: _engine.isPlaying,
-      buffering: _engine.isBuffering,
-      stalled: _stalledNow,
-      fullscreen: _fullscreen,
-      inUse: _chromeHovered,
-    );
-    if (hold != null) return;
-    _hideTimer = Timer(chromeIdle, () {
+    // Never hide under the user's hands. A paused video stays revealed (nothing
+    // is moving, so there is nothing to protect the picture from), an open menu
+    // needs its anchor, and a drag is a gesture in progress — hiding the bar
+    // mid-scrub takes the thing being dragged away from the pointer.
+    if (!_engine.isPlaying) return;
+    if (_menu != null || _pointerHeld || _barHover) return;
+    // Two to three seconds of stillness, and never more: a mouse can summon the
+    // bar by moving, a finger has to tap, so the mouse gets the longer end of
+    // that window and fullscreen the longest because the pointer has a whole
+    // screen to cross to reach a button.
+    final mouseDelay = _fullscreen ? 3000 : 2500;
+    final delay = Duration(milliseconds: _touchInput ? 2000 : mouseDelay);
+    _hideTimer = Timer(delay, () {
       if (mounted) setState(() => _showChrome = false);
     });
   }
 
-  /// A pointer or a finger on the bar itself: the one case the timer must not
-  /// count down through.
-  bool _chromeHovered = false;
+  void _rememberInput(PointerDeviceKind kind) {
+    final touch =
+        kind == PointerDeviceKind.touch || kind == PointerDeviceKind.stylus;
+    if (touch == _touchInput) return;
+    setState(() => _touchInput = touch);
+  }
 
-  void _setChromeHover(bool value) {
-    if (_chromeHovered == value) return;
-    _chromeHovered = value;
+  void _toggleChrome() {
+    setState(() => _showChrome = !_showChrome);
+    if (_showChrome) _scheduleHide();
+  }
+
+  /// Shows the chrome without toggling it — hover and keyboard use this, so
+  /// waving the mouse over a paused video cannot hide the controls.
+  void _showChromeNow() {
+    if (!_showChrome) setState(() => _showChrome = true);
+    // Mouse moves arrive dozens of times a second; re-arming the 3 s timer on
+    // every one of them is a timer churn for no gain.
+    final now = DateTime.now();
+    if (now.difference(_lastHoverArm) < const Duration(milliseconds: 500)) {
+      return;
+    }
+    _lastHoverArm = now;
+    _scheduleHide();
+  }
+
+  DateTime _lastHoverArm = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// True where a mouse is the pointer: no picture drags there.
+  ///
+  /// "Desktop media player don't need brightness adjustment … and not any other
+  /// mouse gestures" — and it is right: dimming the picture by dragging across
+  /// it is a phone idiom (the phone has no other way to change brightness), and
+  /// on a desktop the same drag is what you do when you miss a control. Volume
+  /// lives on the arrow keys here, exactly as it does in every desktop player.
+  static bool get _desktopGestures =>
+      Platform.isLinux || Platform.isWindows || Platform.isMacOS;
+
+  /// True while the pointer is over the control bar itself.
+  ///
+  /// The bar is a sibling of the gesture layer, so pointer moves that land on a
+  /// button never reached the code that re-arms the hide timer: aim at pause,
+  /// take a second, and the bar quietly faded out from under the pointer. That
+  /// is "the controls are not responsive and they hide" — the control was never
+  /// unreachable, it just left.
+  bool _barHover = false;
+
+  void _setBarHover(bool value) {
+    if (_barHover == value) return;
+    _barHover = value;
     if (value) {
       _hideTimer?.cancel();
-      if (!_showChrome) setState(() => _showChrome = true);
+      _showChromeNow();
     } else {
       _scheduleHide();
     }
   }
 
-  /// Nothing buffered ahead of the playhead while the player claims to be
-  /// playing: the second opinion behind [looksStuck], read against the real
-  /// engine rather than a mock.
-  bool get _stalledNow => looksStuck(
-        position: _engine.position,
-        bufferedTo: _engine.bufferedTo,
-        total: _engine.duration,
-      );
+  /// The pointer left the player entirely.
+  ///
+  /// A quarter of a second, not the full two-and-a-half: once the mouse is off
+  /// the picture the bar is covering something the user is no longer pointing at,
+  /// and waiting only makes it look stuck. Paused still means "stay" — there is
+  /// nothing moving to protect, and the controls are the only way to start again.
+  void _hideChromeSoon() {
+    _hideTimer?.cancel();
+    if (!mounted || !_engine.isPlaying) return;
+    if (_menu != null || _pointerHeld || _barHover) return;
+    _hideTimer = Timer(const Duration(milliseconds: 250), () {
+      if (mounted && !_barHover && _menu == null) {
+        setState(() => _showChrome = false);
+      }
+    });
+  }
 
-  void _toggleChrome() {
-    setState(() => _showChrome = !_showChrome);
-    if (_showChrome) _scheduleHide();
+  /// A hidden cursor goes with hidden chrome: a pointer sitting over a playing
+  /// video with no controls visible is the one thing that makes a fullscreen
+  /// player feel like a web page.
+  bool get _hideCursor => !_showChrome && _engine.isPlaying;
+
+  /// True while a pointer is pressed on the player — a drag or a held button.
+  bool _pointerHeld = false;
+
+  void _holdChrome() {
+    _pointerHeld = true;
+    _hideTimer?.cancel();
+  }
+
+  void _releaseChrome() {
+    _pointerHeld = false;
+    _scheduleHide();
+  }
+
+  /// A click or tap on the picture itself.
+  ///
+  /// One rule for every device: **one click is play/pause**. That is what a
+  /// click on a video means on a desktop (YouTube, VLC, mpv, every browser
+  /// player) and it is what was asked for here in as many words — *"click on
+  /// media player once also have pause and play feature"*.
+  ///
+  /// The tap also *reveals* the chrome and never hides it, so a single tap can
+  /// not both pause the video and take the controls away from you at the same
+  /// time. On a touch screen the chrome hides itself again two seconds after
+  /// playback resumes; while paused it stays, because nothing is moving and
+  /// there is nothing to protect the picture from.
+  void _onSurfaceTap(PointerDeviceKind kind) {
+    _rememberInput(kind);
+    _showChromeNow();
+    unawaited(_engine.toggle());
   }
 
   /// PiP where the platform has it (Android), the in-app mini player where it
@@ -783,23 +1360,27 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
       thumbnail: _info!.thumbnails.isEmpty ? '' : _info!.thumbnails.last,
     );
     if (!mounted) return;
-    Navigator.of(context).maybePop();
+    // Before the pop: the overlay lookup needs a context that is still mounted.
     if (!Platform.isAndroid) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text('Minimised — look for the player card')),
-      );
+      showOrinToast(context, 'Playing in the mini player');
     }
-  }
-
-  /// The button, the swipe: the person asked for this, so rotation no longer
-  /// owns the state and turning the phone upright will not undo it.
-  Future<void> _userToggleFullscreen() {
-    _fullscreenByRotation = false;
-    return _toggleFullscreen();
+    Navigator.of(context).maybePop();
   }
 
   Future<void> _toggleFullscreen() async {
     setState(() => _fullscreen = !_fullscreen);
+    // On a desktop the "screen" is the window, and `SystemChrome` cannot make a
+    // window bigger: the layout went fullscreen inside a 1180x780 window and
+    // the picture stayed that size, which is exactly what was reported. The
+    // window manager is the only thing that can actually fill the screen.
+    if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
+      try {
+        await windowManager.setFullScreen(_fullscreen);
+      } catch (_) {
+        // No window manager (a headless session): the layout still goes
+        // fullscreen, which is the best that can be done there.
+      }
+    }
     if (_fullscreen) {
       final lock = fullscreenOrientationsFor(
         Session.library.settings.fullscreenOrientation,
@@ -822,20 +1403,36 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
   Future<void> _startDownload() async {
     final info = _info;
     if (info == null) return;
-    if (Session.library.downloads.any(
-      (d) => d.videoId == info.videoId && (d.isDone || d.state == 'queued'),
-    )) {
-      _toast(
-        Session.library.downloads
-                .firstWhere((d) => d.videoId == info.videoId)
-                .isDone
-            ? 'Already saved for offline'
-            : 'Already in the download queue',
-      );
-      return;
+    final existing = _download;
+    if (existing != null) {
+      switch (existing.state) {
+        // Downloading or waiting: the pill is a status control now, so tapping
+        // it opens the status sheet — progress, speed, and the cancel button.
+        // It used to open the quality sheet again, which queued the very item
+        // that was already downloading.
+        case 'running':
+        case 'queued':
+          await _openDownloadActivity();
+          return;
+        case 'done':
+          _toast('Saved for offline — opening Downloads');
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const LibraryPage(initialTab: 3),
+            ),
+          );
+          return;
+        // A failed row is one tap from another go, not a sheet away.
+        case 'failed'
+            when existing.maxHeight > 0 || existing.audioQuality.isNotEmpty:
+          Session.queue.retry(existing.videoId);
+          _toast('Retrying the download');
+          return;
+      }
     }
     // The choice comes first. The old one-tap download used the playback
     // ceiling silently — no quality shown, no size, no way to ask for 480p.
+    if (!mounted) return;
     final choice = await showDownloadSheet(
       context,
       info: info,
@@ -865,21 +1462,49 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     );
   }
 
-  void _toast(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          message,
-          style: OrinType.caption.copyWith(color: OrinColor.ink),
-        ),
-        backgroundColor: OrinColor.bg2,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(OrinRadius.md),
-        ),
-      ),
+  /// Opens the status sheet for this video's download, and does what it asks.
+  Future<void> _openDownloadActivity() async {
+    final action = await showDownloadActivitySheet(
+      context,
+      videoId: widget.videoId,
+    );
+    if (!mounted || action == null) return;
+    final entry = _download;
+    if (entry == null) return;
+    switch (action) {
+      case DownloadAction.cancel:
+      case DownloadAction.delete:
+        _cancelDownload(entry);
+      case DownloadAction.openDownloads:
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => const LibraryPage(initialTab: 3),
+          ),
+        );
+    }
+  }
+
+  /// Stops a download from the player, and makes the stop undoable.
+  ///
+  /// The undo is not politeness: cancelling is destructive (the `.part` bytes
+  /// go) and one click away from a label that looks like a status readout, so a
+  /// mis-tap has to be recoverable without re-picking the quality.
+  void _cancelDownload(DownloadEntry entry) {
+    final wasRunning = Session.queue.cancel(entry.videoId);
+    setState(() {});
+    showPlayerToast(
+      context,
+      wasRunning ? 'Download cancelled' : 'Removed from the queue',
+      asset: OrinIcons.x,
+      action: 'Undo',
+      onAction: () {
+        Session.queue.restore(entry);
+        _toast('Back in the queue');
+      },
     );
   }
+
+  void _toast(String message) => showPlayerToast(context, message);
 
   String _clock(Duration d) {
     final h = d.inHours;
@@ -892,31 +1517,52 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final info = _info;
     final initial = widget.initial;
-    final title = info?.title ?? initial?.title ?? 'Loading…';
-    final thumb = info != null && info.thumbnails.isNotEmpty
+    final originalTitle = info?.title ?? initial?.title ?? 'Loading…';
+
+    // The DeArrow switch was stored and never read; now it decides whether the
+    // community title and thumbnail replace YouTube's. The badge below says so,
+    // and its tooltip carries the real title, so nothing is lost.
+    final branding = Session.library.settings.useDeArrow ? _deArrow : null;
+    final title =
+        branding != null && branding.hasTitle ? branding.title! : originalTitle;
+    final originalThumb = info != null && info.thumbnails.isNotEmpty
         ? info.thumbnails.last
         : (initial?.thumbnail ?? '');
+    final thumb = branding != null && branding.hasThumbnail
+        ? branding.thumbnailUrl!
+        : originalThumb;
 
     // Two layouts, one page. Below 900 dp the player sits above a scrolling
     // column (the phone layout); at 900 dp and up the player pins to the left
     // and the info column scrolls beside it, which is how video sites use a
     // desktop window and how this page avoids a 1300 px-wide letterbox.
     final player = _PlayerSurface(
+      dragGestures: !_desktopGestures,
+      hideCursor: _hideCursor,
+      onLeave: _hideChromeSoon,
       engine: _engine,
       thumbnail: thumb,
       title: title,
+      channel: _info?.author ?? '',
       loading: _loading,
       // The engine's own failures (a decoder rejecting the track, a URL
       // that expired) were invisible before: the page only showed what
       // the page itself had caught, so a black rectangle had no reason.
-      error: _error ?? _engine.error,
+      // While a stale-link retry is in flight the engine still carries the old
+      // failure; painting it would show the very URL this is replacing.
+      error: _loading || (_freshLinkRetried && _error == null)
+          ? _error
+          : (_error ?? _engine.error),
       segments: _segments,
       fullscreen: _fullscreen,
       showChrome: _showChrome,
       onToggleChrome: _toggleChrome,
-      onToggleFullscreen: _userToggleFullscreen,
+      onHover: _showChromeNow,
+      onBarHover: _setBarHover,
+      onSurfaceTap: _onSurfaceTap,
+      onDoubleTapFullscreen: _toggleFullscreen,
+      onToggleFullscreen: _toggleFullscreen,
       onRetry: () => _load(refresh: true),
-      onDismissError: _engine.dismissError,
       clock: _clock,
       chapters: _info?.chapters ?? const [],
       isLive: _engine.isLive,
@@ -924,11 +1570,27 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
         Session.library.settings.repeatMode,
       ),
       onRepeat: _cycleRepeat,
-      onCaptions: _openCaptions,
-      onSpeed: _openSpeed,
-      onSleep: _openSleep,
-      onChapters: _openChapters,
+      // Keyboard shortcuts open the same menus without a button to anchor to,
+      // so they hand over the control bar's context.
+      onCaptions: (ctx) => _openCaptions(ctx),
+      onSpeed: (ctx) => _openSpeed(ctx),
+      onSleep: (ctx) => _openSleep(ctx),
+      onChapters: (ctx) => _openChapters(ctx),
+      onQuality: (ctx) => _openQuality(ctx),
+      barKey: _barKey,
       onMinimise: _minimise,
+      locked: _locked,
+      onToggleLock: () {
+        setState(() => _locked = !_locked);
+        _toast(_locked ? 'Controls locked' : 'Controls unlocked');
+      },
+      pinchGestures: Session.library.settings.pinchGestures,
+      onPinchOut: () {
+        if (!_fullscreen) _toggleFullscreen();
+      },
+      onPinchIn: _minimise,
+      onBack: _goBack,
+      audioOnly: Session.library.settings.audioOnly,
       volume: _engine.volume,
       dim: _dim,
       onVolume: _engine.setVolume,
@@ -937,24 +1599,6 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
       doubleTapSeek: Session.library.settings.doubleTapSeek,
       holdToSpeedUp: Session.library.settings.holdToSpeedUp,
       onHoldSpeed: _holdSpeed,
-      // Desktop keeps the old edge grammar — a mouse does not swipe up for
-      // fullscreen, and a pinch on a trackpad is not this gesture.
-      onSwipe: _desktop ? null : _onSwipe,
-      onZoom: _desktop ? null : _onZoom,
-      onChromeHover: _setChromeHover,
-      onSettings: _openPlayerMenu,
-      onCast: _sayNoCast,
-      onNext: _queueNext == null ? null : _playNext,
-      onPrevious: _queuePrevious == null ? null : _playPrevious,
-      buffering: _engine.isBuffering,
-      stalled: _stalledNow,
-      locked: _locked,
-      ambient: Session.library.settings.ambientMode,
-      onUnlock: () => setState(() {
-        _locked = false;
-        _showChrome = true;
-        _scheduleHide();
-      }),
       skipOffer: _engine.offeredSkip,
       onSkipOffer: () {
         final s = _engine.offeredSkip;
@@ -963,29 +1607,48 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     );
 
     // The countdown sits over the player, not over the page: a card floating in
-    // the middle of the description column would look like an error.
+    // the middle of the description column would look like an error. It is
+    // anchored bottom-right, so it must not be clipped by the player's own
+    // rounded corners — the Stack is inside them, which is fine at this inset.
     final playerWithCountdown = _countdownLeft == null
         ? player
-        : Stack(
-            children: [
-              player,
-              AutoplayOverlay(
-                title: _nextTitle,
-                channel: _nextChannel,
-                secondsLeft: _countdownLeft!,
-                totalSeconds: Session.library.settings.autoplayCountdown,
-                onPlayNow: () {
-                  final go = _pendingAdvance;
-                  _cancelCountdown();
-                  go?.call();
-                },
-                onCancel: _cancelCountdown,
-              ),
-            ],
+        : LayoutBuilder(
+            builder: (context, box) => Stack(
+              children: [
+                player,
+                AutoplayOverlay(
+                  width: box.maxWidth,
+                  title: _nextTitle,
+                  channel: _nextChannel,
+                  thumbnail: _nextThumb,
+                  nextUpCount: _nextQueued,
+                  secondsLeft: _countdownLeft!,
+                  totalSeconds: Session.library.settings.autoplayCountdown,
+                  onPlayNow: () {
+                    final go = _pendingAdvance;
+                    _cancelCountdown();
+                    go?.call();
+                  },
+                  onCancel: _cancelCountdown,
+                ),
+              ],
+            ),
           );
 
     final metaItems = <Widget>[
       Text(title, style: OrinType.title.copyWith(height: 1.25)),
+      if (branding != null && branding.hasTitle) ...[
+        const SizedBox(height: 6),
+        Tooltip(
+          message: 'Original title: $originalTitle',
+          child: Text(
+            'Title by DeArrow · ${branding.titleVotes} votes',
+            style: OrinType.caption.copyWith(
+              color: OrinColor.brand2,
+            ),
+          ),
+        ),
+      ],
       const SizedBox(height: 6),
       Text(
         [
@@ -1011,28 +1674,31 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
           _Pill(
             icon: OrinIcons.like,
             label: _ryd == null ? 'Like' : _compact(_ryd!.likes),
-            onTap: _explainNoAccount,
+            active: _rating == 1,
+            onTap: () => _rate(1),
           ),
           if (_ryd != null)
             _Pill(
               icon: OrinIcons.dislike,
               label: '${_ryd!.dislikes}',
-              onTap: _explainNoAccount,
+              active: _rating == -1,
+              onTap: () => _rate(-1),
             ),
           _Pill(
             icon: OrinIcons.share,
             label: 'Share',
             onTap: _share,
           ),
-          _Pill(
-            icon: OrinIcons.download,
-            label: switch (_downloadState) {
-              'done' => 'Saved',
-              'queued' => 'Queued',
-              'running' => '${(_downloadProgress * 100).round()}%',
-              _ => 'Download',
-            },
+          // The download pill is a *progress* control, not a label: once a
+          // download is running the icon becomes a ring that fills with it, and
+          // the number beside it is the percentage. A button that only says
+          // "Queued" tells you nothing about whether anything is happening.
+          DownloadPill(
+            state: _downloadState,
+            progress: _downloadProgress,
             onTap: _startDownload,
+            onCancel:
+                _download == null ? null : () => _cancelDownload(_download!),
           ),
           _Pill(
             icon: OrinIcons.save,
@@ -1045,30 +1711,6 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
             label: 'Queue',
             onTap: _openQueue,
           ),
-          _Pill(
-            icon: OrinIcons.plus,
-            label: 'Play next',
-            onTap: () => _queueThis(
-              Video(
-                id: info?.videoId ?? widget.videoId,
-                title: title,
-                channel: info?.author ?? '',
-                views: '',
-                when: '',
-                duration: _info == null
-                    ? ''
-                    : _clock(
-                        Duration(
-                          seconds: _info!.durationSeconds,
-                        ),
-                      ),
-                h1: 0,
-                h2: 0,
-                channelId: info?.channelId ?? '',
-                thumbnail: thumb,
-              ),
-            ),
-          ),
         ],
       ),
 
@@ -1078,7 +1720,13 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
       if (info != null)
         Row(
           children: [
-            ChannelDot(name: info.author, size: 40),
+            ChannelDot(
+              name: info.author,
+              thumbnail: _ownerAvatar.isNotEmpty
+                  ? _ownerAvatar
+                  : ChannelLogos.of(info.channelId, info.author),
+              size: 40,
+            ),
             const SizedBox(width: OrinSpace.x3),
             Expanded(
               child: GestureDetector(
@@ -1115,6 +1763,11 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
                   Subscription(
                     channelId: info.channelId,
                     name: info.author,
+                    // Keep the logo with the subscription: the RSS feed the
+                    // home page reads has no avatars, so this is the only copy.
+                    avatar: _ownerAvatar.isNotEmpty
+                        ? _ownerAvatar
+                        : ChannelLogos.of(info.channelId, info.author),
                   ),
                 );
                 setState(() {});
@@ -1157,12 +1810,20 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
 
       const SizedBox(height: OrinSpace.x4),
 
-      // description
+      // description.
+      //
+      // A flat plate, not OrinGlass: a backdrop blur under a static block of
+      // text over a static page has nothing to blur, and on this build the blur
+      // layer painted as a lighter smear across the left two-thirds of the
+      // card with a diagonal seam down the middle of the text. Same failure,
+      // same fix as the search field.
       if (_description != null)
-        OrinGlass(
-          tier: OrinGlassTier.sm,
-          radius: OrinRadius.md,
-          sweep: false,
+        Container(
+          decoration: BoxDecoration(
+            color: OrinColor.fillSoft,
+            borderRadius: BorderRadius.circular(OrinRadius.md),
+            border: Border.all(color: OrinColor.glassEdge),
+          ),
           padding: const EdgeInsets.all(OrinSpace.x3),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1190,22 +1851,38 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
                   ],
                 ),
               ],
-              if (_description!.text.length > 140)
-                GestureDetector(
-                  onTap: () => setState(
-                    () => _descriptionExpanded = !_descriptionExpanded,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      _descriptionExpanded ? 'Show less' : 'Show more',
-                      style: OrinType.caption.copyWith(
-                        color: OrinColor.brand1,
-                        fontWeight: FontWeight.w600,
+              const SizedBox(height: 4),
+              // Show more on the left, copy on the right: the two things anyone
+              // does with a description. The copy button is deliberately small —
+              // it is a utility, not part of the action row above.
+              Row(
+                children: [
+                  if (_description!.text.length > 140)
+                    GestureDetector(
+                      onTap: () => setState(
+                        () => _descriptionExpanded = !_descriptionExpanded,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Text(
+                          _descriptionExpanded ? 'Show less' : 'Show more',
+                          style: OrinType.caption.copyWith(
+                            color: OrinColor.brand1,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
                     ),
+                  const Spacer(),
+                  _CopyDescriptionButton(
+                    text: [
+                      _description!.text,
+                      if (_description!.hashtags.isNotEmpty)
+                        _description!.hashtags.join(' '),
+                    ].where((e) => e.trim().isNotEmpty).join('\n\n'),
                   ),
-                ),
+                ],
+              ),
             ],
           ),
         ),
@@ -1214,23 +1891,39 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     ];
 
     final commentsItems = <Widget>[
-      // comments
-      GestureDetector(
-        onTap: _loadComments,
-        child: Row(
-          children: [
+      // Comments: a section of the page, not a fold. It used to be a collapsed
+      // header you had to find (and it lived in the sidebar on desktop); the
+      // list now loads on its own and pages with "Load more".
+      Row(
+        children: [
+          Text(
+            'Comments',
+            style: OrinType.headline.copyWith(fontSize: 15),
+          ),
+          if (_comments.isNotEmpty) ...[
+            const SizedBox(width: 8),
             Text(
-              'Comments',
-              style: OrinType.headline.copyWith(fontSize: 15),
-            ),
-            const SizedBox(width: 6),
-            OrinIcon(
-              OrinIcons.chevD,
-              size: 14,
-              color: OrinColor.ink3,
+              '${_comments.length}${_commentsPage != null ? '+' : ''}',
+              style: OrinType.caption.copyWith(
+                fontSize: 11.5,
+                color: OrinColor.ink3,
+              ),
             ),
           ],
-        ),
+          const Spacer(),
+          if (!_commentsOpen)
+            GestureDetector(
+              onTap: _loadComments,
+              child: Text(
+                'Load comments',
+                style: OrinType.caption.copyWith(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: OrinColor.brand1,
+                ),
+              ),
+            ),
+        ],
       ),
       if (_commentsOpen) ...[
         const SizedBox(height: OrinSpace.x3),
@@ -1293,6 +1986,21 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
               ],
             ),
           ),
+        // Load more, when YouTube offered another page of comments. The old
+        // build cut the list at twenty and gave no way past it.
+        if (_commentsPage != null)
+          Center(
+            child: TextButton(
+              onPressed: _loadingComments ? null : _loadComments,
+              child: Text(
+                _loadingComments ? 'Loading…' : 'Load more comments',
+                style: OrinType.caption.copyWith(
+                  color: OrinColor.brand1,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
       ],
 
       const SizedBox(height: OrinSpace.x4),
@@ -1309,7 +2017,7 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
         // 392x220 thumbnail, which is one item per screen and the
         // reason the sidebar looked like a second feed instead of
         // a list of what plays next.
-        for (final v in _related.take(12))
+        for (final v in _related)
           Padding(
             padding: const EdgeInsets.only(bottom: OrinSpace.x3),
             child: UpNextRow(
@@ -1322,6 +2030,19 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
               onQueue: () => _queueThis(v),
             ),
           ),
+        if (_relatedNext != null)
+          Center(
+            child: TextButton(
+              onPressed: _loadingRelated ? null : _loadMoreRelated,
+              child: Text(
+                _loadingRelated ? 'Loading…' : 'More suggestions',
+                style: OrinType.caption.copyWith(
+                  color: OrinColor.brand1,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
       ],
     ];
 
@@ -1332,7 +2053,8 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     // player empty and made the page look like a phone screenshot pasted into a
     // desktop window. Title and description belong under the video, where every
     // video site puts them; the sidebar is for what plays next.
-    Widget pane(List<Widget> items) => ListView(
+    Widget pane(List<Widget> items, {ScrollController? controller}) => ListView(
+          controller: controller,
           padding: const EdgeInsets.fromLTRB(
             OrinSpace.x3,
             OrinSpace.x3,
@@ -1342,21 +2064,38 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
           children: items,
         );
 
-    final infoPane = ListView(
-      padding: const EdgeInsets.fromLTRB(
-        OrinSpace.x4,
-        OrinSpace.x4,
-        OrinSpace.x4,
-        120,
-      ),
-      children: [
-        ...metaItems,
-        ...commentsItems,
-        ...upNextItems,
+    // The app header stays on the player page.
+    //
+    // It used to disappear here, alone among the pages: opening a video took the
+    // search field and the settings/account buttons off screen, and closing it
+    // put them back in a different place. Every desktop video app the user has
+    // seen — YouTube's masthead, Netflix's top bar — keeps its chrome across the
+    // player, and the page heading is the one line that changes. Hidden in
+    // fullscreen, where the picture is the whole point.
+    final header = OrinHeaderBar(
+      dense: true,
+      // The video, not the app: this header's job is to tell you where you are
+      // and to keep the app's doors open, and the title is what distinguishes
+      // one watch page from the next.
+      title: _info?.title ?? 'Watching',
+      subtitle: _info?.author,
+      showFilters: false,
+      // The chevron is the back button people actually press, and it used to pop
+      // the route on its own: the picture stopped and the mini player never
+      // appeared, while the *other* back paths (Escape, the player's own button)
+      // minimised. One destination for all of them.
+      onBack: _goBack,
+      actions: [
+        OrinHeaderAction(
+          asset: _saved ? OrinIcons.bookmark : OrinIcons.save,
+          tooltip: _saved ? 'Remove from Saved' : 'Save to watch later',
+          highlight: _saved,
+          onTap: _toggleSaved,
+        ),
       ],
     );
 
-    return Scaffold(
+    final scaffold = Scaffold(
       backgroundColor: OrinColor.bg0,
       body: SafeArea(
         top: !_fullscreen,
@@ -1364,414 +2103,151 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
         // The keyboard map only matters with a hardware keyboard; on a phone
         // this Focus node simply never receives key events.
         child: Focus(
+          // Still autofocused, for arrow keys inside lists; the player's own
+          // keys no longer depend on it (see _onKeyEvent).
           autofocus: true,
-          child: CallbackShortcuts(
-            bindings: _shortcuts(),
-            child: LayoutBuilder(
-              builder: (context, box) {
-                final wide = box.maxWidth >= 900 && !_fullscreen;
-                if (!wide) {
-                  return Column(
-                    children: [
-                      playerWithCountdown,
-                      if (!_fullscreen) Expanded(child: infoPane),
-                    ],
-                  );
-                }
-                // Size the player from the *height* it is allowed, not from a
-                // fraction of the width. `0.62 * width` is what produced a 574 px
-                // player floating in a 1180 px window with 380 px of dead space
-                // underneath it: the fraction ignores the one constraint a video
-                // actually cares about, which is how tall the window is.
-                //
-                // The sidebar is reserved first (392 dp, the width the "Up next" rows
-                // need), then the player takes the smaller of "whatever is left" and
-                // "the height available at 16:9". At 1180x780 those are 772 and 1329,
-                // so the player grows from 574 to 772 px wide and the page stops
-                // looking like a phone screenshot pasted into a desktop window.
-                const sidebar = 392.0;
-                final availableWidth = box.maxWidth - sidebar - OrinSpace.x4;
-                final availableHeight = box.maxHeight - OrinSpace.x4 * 2;
-                final playerWidth = availableWidth < availableHeight * 16 / 9
-                    ? availableWidth
-                    : availableHeight * 16 / 9;
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: playerWidth,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          OrinSpace.x4,
-                          OrinSpace.x4,
-                          0,
-                          0,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
+          child: Builder(
+            builder: (context) => Column(
+              children: [
+                if (!_fullscreen) header,
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      final wide = box.maxWidth >= 900 && !_fullscreen;
+                      if (!wide) {
+                        // One scroller for the whole page, player included.
+                        //
+                        // The picture used to be pinned above a scrolling column,
+                        // so on a short window it took three quarters of the height
+                        // and the title, the actions and the comments underneath it
+                        // were not merely below the fold — they were unreachable,
+                        // because the only thing that scrolled was the strip left
+                        // over. Scrolling the player away is what every video site
+                        // does the moment you read the description.
+                        return ListView(
+                          padding: EdgeInsets.zero,
                           children: [
-                            ClipRRect(
-                              borderRadius:
-                                  BorderRadius.circular(OrinRadius.md),
-                              child: playerWithCountdown,
-                            ),
-                            // Title, channel, actions and description directly
-                            // under the video, scrolling independently of the
-                            // sidebar.
-                            Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.only(
-                                  left: OrinSpace.x4,
-                                  right: OrinSpace.x4,
-                                ),
-                                child: pane(metaItems),
+                            playerWithCountdown,
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                OrinSpace.x4,
+                                OrinSpace.x4,
+                                OrinSpace.x4,
+                                120,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  ...metaItems,
+                                  const SizedBox(height: OrinSpace.x5),
+                                  ...commentsItems,
+                                  const SizedBox(height: OrinSpace.x5),
+                                  ...upNextItems,
+                                ],
                               ),
                             ),
                           ],
-                        ),
-                      ),
-                    ),
-                    SizedBox(
-                      width: sidebar,
-                      child: pane([...upNextItems, ...commentsItems]),
-                    ),
-                  ],
-                );
-              },
+                        );
+                      }
+                      // Size the player from the *height* it is allowed, not from a
+                      // fraction of the width. `0.62 * width` is what produced a 574 px
+                      // player floating in a 1180 px window with 380 px of dead space
+                      // underneath it: the fraction ignores the one constraint a video
+                      // actually cares about, which is how tall the window is.
+                      //
+                      // The sidebar is reserved first (392 dp, the width the "Up next" rows
+                      // need), then the player takes the smaller of "whatever is left" and
+                      // "the height available at 16:9". At 1180x780 those are 772 and 1329,
+                      // so the player grows from 574 to 772 px wide and the page stops
+                      // looking like a phone screenshot pasted into a desktop window.
+                      // The player takes every pixel the sidebar does not need. It
+                      // used to be capped at `availableHeight * 16 / 9` as well, which
+                      // on a wide window handed the player two thirds of the width and
+                      // left a black band between it and "Up next" — the thing that
+                      // reads as "the video is not using the page".
+                      const sidebar = 360.0;
+                      final playerWidth =
+                          box.maxWidth - sidebar - OrinSpace.x4 - OrinSpace.x2;
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: playerWidth,
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                OrinSpace.x4,
+                                OrinSpace.x4,
+                                0,
+                                0,
+                              ),
+                              // Player, title, actions, description and comments
+                              // all live in one scroll view, so the picture scrolls
+                              // away instead of covering the page.
+                              child: pane(
+                                [
+                                  ClipRRect(
+                                    borderRadius:
+                                        BorderRadius.circular(OrinRadius.md),
+                                    child: playerWithCountdown,
+                                  ),
+                                  const SizedBox(height: OrinSpace.x4),
+                                  ...metaItems,
+                                  const SizedBox(height: OrinSpace.x5),
+                                  ...commentsItems,
+                                ],
+                              ),
+                            ),
+                          ),
+                          SizedBox(
+                            width: sidebar,
+                            // The controller is what makes "Up next" infinite
+                            // rather than a dozen rows: reaching the end of the
+                            // list asks the API for the next page.
+                            child: pane(
+                              upNextItems,
+                              controller: _upNextScroll,
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ],
             ),
           ),
         ),
       ),
     );
-  }
 
-  /// A mouse is not a thumb: swipe-to-fullscreen and pinch-to-zoom are phone
-  /// gestures, and on the desktop the same drag is how a person changes volume
-  /// without moving to the slider.
-  bool get _desktop =>
-      Platform.isLinux || Platform.isWindows || Platform.isMacOS;
-
-  /// Swipe up enters fullscreen, down leaves it — or, windowed, collapses into
-  /// the mini player, which is what "swipe down to minimise" means.
-  void _onSwipe(SwipeIntent intent) {
-    switch (intent) {
-      case SwipeIntent.enterFullscreen:
-        if (!_fullscreen) unawaited(_userToggleFullscreen());
-      case SwipeIntent.exitFullscreen:
-        if (_fullscreen) unawaited(_userToggleFullscreen());
-      case SwipeIntent.collapse:
-        unawaited(_minimise());
-      case SwipeIntent.none:
-        break;
-    }
-  }
-
-  /// The queue's neighbours. Null when there is nothing there, which is what
-  /// dims the buttons instead of hiding them.
-  QueuedVideo? get _queueNext => PlaybackQueue.instance.next;
-  QueuedVideo? get _queuePrevious => PlaybackQueue.instance.previous;
-
-  void _playNext() {
-    final next = _queueNext;
-    if (next != null) _playQueued(next);
-  }
-
-  void _playPrevious() {
-    final previous = _queuePrevious;
-    if (previous != null) _playQueued(previous);
-  }
-
-  /// Cast is a hint, not a control: Orin has no receiver, no account and no
-  /// device list, so the honest answer is a sentence rather than a spinner that
-  /// never finds anything.
-  void _sayNoCast() => _toast('Casting needs a Google device — Orin does not '
-      'ship one.');
-
-  /// The gear: one card listing every player setting, each row opening the
-  /// sheet that already exists for it. The brief's menu, in the app's grammar.
-  /// The quality sheet: three named choices a person can reason about, then the
-  /// explicit heights. Picking one reopens the stream where it was — a quality
-  /// change is a re-open, because Orin resolves one track per open rather than
-  /// switching ladders mid-play.
-  Future<void> _openQuality() async {
-    final settings = Session.library.settings;
-    final current = qualityIdFor(
-      maxVideoHeight: settings.maxVideoHeight,
-      dataSaver: settings.dataSaver,
-    );
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      barrierColor: OrinColor.scrim,
-      builder: (context) => Align(
-        alignment: Alignment.bottomCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Padding(
-            padding: const EdgeInsets.all(OrinSpace.x3),
-            child: SafeArea(
-              top: false,
-              child: PlayerMenuCard<String>(
-                title: 'Quality',
-                note: 'A ceiling, not a promise: a video that tops out lower '
-                    'plays lower.',
-                items: [
-                  for (final id in [qualityAuto, qualityHigher, qualitySaver])
-                    PlayerMenuItem<String>(
-                      label: qualityLabel(id),
-                      value: id,
-                      detail: qualityDetail(id),
-                      selected: id == current,
-                    ),
-                  for (final height in qualityHeights)
-                    PlayerMenuItem<String>(
-                      label: '${height}p',
-                      value: 'h$height',
-                      selected: current == 'h$height',
-                    ),
-                ],
-                onPick: (id) => Navigator.of(context).pop(id),
+    // The player card is a child of the page, painted last, so it floats over
+    // the picture without any overlay involved.
+    // Pointer-down/up around the page: while a pointer is held anywhere on the
+    // player, the auto-hide timer is parked (see _scheduleHide).
+    return Listener(
+      onPointerDown: (_) => _holdChrome(),
+      onPointerUp: (_) => _releaseChrome(),
+      onPointerCancel: (_) => _releaseChrome(),
+      child: Stack(
+        key: _bodyKey,
+        fit: StackFit.expand,
+        children: [
+          scaffold,
+          if (_menu != null)
+            Positioned.fill(
+              child: _PlayerMenuLayer(
+                menu: _menu!,
+                onDismiss: () => _closeMenu(null),
               ),
             ),
-          ),
-        ),
+        ],
       ),
     );
-    if (picked == null || !mounted) return;
-    final (height, saver) = settingsForQuality(picked);
-    Session.library.updateSettings(
-      settings.copyWith(maxVideoHeight: height, dataSaver: saver),
-    );
-    _reopenAtCurrentPosition();
-    _toast('Quality: ${qualityLabel(picked)}');
   }
 
-  /// The audio track, offered only when there is more than one to choose from.
-  Future<void> _openAudioTracks() async {
-    final tracks = _info?.audioStreams ?? const <core.StreamFormat>[];
-    if (tracks.length < 2) return;
-    final current = _engine.audioTrack;
-    final picked = await showModalBottomSheet<core.StreamFormat>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      barrierColor: OrinColor.scrim,
-      builder: (context) => Align(
-        alignment: Alignment.bottomCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Padding(
-            padding: const EdgeInsets.all(OrinSpace.x3),
-            child: SafeArea(
-              top: false,
-              child: PlayerMenuCard<core.StreamFormat>(
-                title: 'Audio track',
-                items: [
-                  for (final track in tracks)
-                    PlayerMenuItem<core.StreamFormat>(
-                      label: audioTrackLabel(track),
-                      value: track,
-                      detail: audioTrackDetail(track),
-                      selected: identical(track, current) ||
-                          (current != null && current.url == track.url),
-                    ),
-                ],
-                onPick: (track) => Navigator.of(context).pop(track),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    if (picked == null || !mounted) return;
-    _pendingStart = _engine.position;
-    await _engine.switchAudio(picked);
-    _toast('Audio: ${audioTrackLabel(picked)}');
-  }
-
-  /// Reopens the current stream at the playhead — the quality sheet's commit.
-  void _reopenAtCurrentPosition() {
-    _pendingStart = _engine.position;
-    unawaited(_load());
-  }
-
-  /// Writes one setting and, when it has a live effect, applies it.
-  void _setSetting(OrinSettings next) {
-    Session.library.updateSettings(next);
-    setState(() {});
-  }
-
-  Future<void> _openPlayerMenu() async {
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      barrierColor: OrinColor.scrim,
-      builder: (context) => Align(
-        alignment: Alignment.bottomCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Padding(
-            padding: const EdgeInsets.all(OrinSpace.x3),
-            child: SafeArea(
-              top: false,
-              child: PlayerMenuCard<String>(
-                title: 'Playback',
-                items: [
-                  PlayerMenuItem<String>(
-                    label: 'Quality',
-                    value: 'quality',
-                    detail: qualityLabel(
-                      qualityIdFor(
-                        maxVideoHeight: Session.library.settings.maxVideoHeight,
-                        dataSaver: Session.library.settings.dataSaver,
-                      ),
-                    ),
-                  ),
-                  PlayerMenuItem<String>(
-                    label: 'Speed',
-                    value: 'speed',
-                    detail: _engine.speed == 1 ? 'Normal' : '${_engine.speed}×',
-                  ),
-                  PlayerMenuItem<String>(
-                    label: 'Captions',
-                    value: 'captions',
-                    detail: _engine.caption?.name ?? 'Off',
-                  ),
-                  // Only when the video actually offers a choice: a row that
-                  // opens a sheet with one entry is a row that wastes a tap.
-                  if (_engine.audioTrackCount > 1)
-                    PlayerMenuItem<String>(
-                      label: 'Audio track',
-                      value: 'audio',
-                      detail: _engine.audioTrack == null
-                          ? null
-                          : audioTrackLabel(_engine.audioTrack!),
-                    ),
-                  if (_info?.chapters.isNotEmpty ?? false)
-                    const PlayerMenuItem<String>(
-                      label: 'Chapters',
-                      value: 'chapters',
-                    ),
-                  PlayerMenuItem<String>(
-                    label: 'Sleep timer',
-                    value: 'sleep',
-                    detail: _engine.sleepRemaining == null
-                        ? 'Off'
-                        : _clock(_engine.sleepRemaining!),
-                  ),
-                  PlayerMenuItem<String>(
-                    label: 'Loop',
-                    value: 'repeat',
-                    detail: loopModeLabel(
-                      loopModeFromId(Session.library.settings.repeatMode),
-                    ),
-                  ),
-                  PlayerMenuItem<String>(
-                    label: 'Stable volume',
-                    value: 'stable',
-                    // The phone's libmpv has no audio filters, so saying "On"
-                    // there would be a switch that does nothing.
-                    detail: !_engine.levelsAvailable
-                        ? 'Desktop only'
-                        : (Session.library.settings.stableVolume
-                            ? 'On'
-                            : 'Off'),
-                  ),
-                  PlayerMenuItem<String>(
-                    label: 'Ambient mode',
-                    value: 'ambient',
-                    detail: Session.library.settings.ambientMode ? 'On' : 'Off',
-                  ),
-                  PlayerMenuItem<String>(
-                    label: 'Picture fit',
-                    value: 'fit',
-                    detail: Session.library.settings.resizeMode == 'zoom'
-                        ? 'Fill the screen'
-                        : 'Fit inside',
-                  ),
-                  const PlayerMenuItem<String>(
-                    label: 'Lock screen',
-                    value: 'lock',
-                    detail: 'Stop accidental taps',
-                  ),
-                  const PlayerMenuItem<String>(
-                    label: 'Mini player',
-                    value: 'mini',
-                  ),
-                ],
-                onPick: (picked) {
-                  Navigator.of(context).pop();
-                  switch (picked) {
-                    case 'speed':
-                      unawaited(_openSpeed());
-                    case 'captions':
-                      unawaited(_openCaptions());
-                    case 'chapters':
-                      unawaited(_openChapters());
-                    case 'sleep':
-                      unawaited(_openSleep());
-                    case 'repeat':
-                      _cycleRepeat();
-                    case 'fit':
-                      _onZoom(
-                        Session.library.settings.resizeMode == 'zoom'
-                            ? ZoomIntent.fit
-                            : ZoomIntent.fill,
-                      );
-                    case 'quality':
-                      unawaited(_openQuality());
-                    case 'audio':
-                      unawaited(_openAudioTracks());
-                    case 'stable':
-                      final next = !Session.library.settings.stableVolume;
-                      _setSetting(
-                        Session.library.settings.copyWith(stableVolume: next),
-                      );
-                      unawaited(_engine.setStableVolume(next));
-                      _toast(next ? 'Stable volume on' : 'Stable volume off');
-                    case 'ambient':
-                      final next = !Session.library.settings.ambientMode;
-                      _setSetting(
-                        Session.library.settings.copyWith(ambientMode: next),
-                      );
-                      _toast(next ? 'Ambient mode on' : 'Ambient mode off');
-                    case 'lock':
-                      setState(() {
-                        _locked = true;
-                        _showChrome = false;
-                      });
-                      _toast('Screen locked — tap the picture to unlock');
-                    case 'mini':
-                      unawaited(_minimise());
-                  }
-                },
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    // The sheet is dismissed by the pick above; the return value only exists so
-    // a swipe-down dismissal is not confused with a pick.
-    if (action != null) return;
-  }
-
-  /// A pinch sets the picture's fit: zoom to fill, or fit inside.
-  ///
-  /// It writes the same `resizeMode` the settings menu owns rather than a
-  /// private flag, so a pinch and Settings → Resize agree, and the choice
-  /// survives the next video.
-  void _onZoom(ZoomIntent intent) {
-    final mode = switch (intent) {
-      ZoomIntent.fill => 'zoom',
-      ZoomIntent.fit => 'fit',
-      ZoomIntent.none => null,
-    };
-    if (mode == null) return;
-    final settings = Session.library.settings;
-    if (settings.resizeMode == mode) return;
-    Session.library.updateSettings(settings.copyWith(resizeMode: mode));
-    if (mounted) setState(() {});
-  }
+  /// Where a keyboard-opened menu points: the control bar, so the card lands
+  /// where the button would have been.
+  BuildContext get _menuAnchor => _barKey.currentContext ?? context;
 
   /// Hold-to-2x. Remembers the rate the user actually chose, so releasing
   /// during a 1.5x video returns to 1.5x rather than to 1x.
@@ -1787,57 +2263,205 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     }
   }
 
-  /// Desktop / hardware-keyboard bindings. Every one of them is a no-op when
-  /// the player has not loaded yet, so mashing keys during a spinner is safe.
-  Map<ShortcutActivator, VoidCallback> _shortcuts() {
+  /// Every key the player answers, handled from `HardwareKeyboard`.
+  ///
+  /// These used to be `CallbackShortcuts` under a `Focus(autofocus: true)`. That
+  /// works only while that node holds focus, and on a desktop it rarely does:
+  /// the first click on any control, the search field, a dialog or the sidebar
+  /// moves focus away and the keyboard goes dead for the rest of the video —
+  /// which is exactly what "space bar does nothing" means.
+  ///
+  /// A raw hardware handler is not competing for focus, so the keys work while
+  /// the pointer is anywhere in the app. The two cases where they must *not*
+  /// fire are handled explicitly: a text field is being typed into, and another
+  /// route (a sheet, a dialog) is on top.
+  bool _onKeyEvent(KeyEvent event) {
+    if (event is! KeyDownEvent) return false;
+    // Typing in the search field must type.
+    if (orinIsTyping()) {
+      return false;
+    }
+    // No `ModalRoute.isCurrent` guard here. It used to be one, and it made the
+    // back key do nothing whenever a route had been stacked on top of the player
+    // (which the autoplay chain does): the player's own menus are already
+    // handled below, and no other page in the app takes these keys.
+
+    final key = event.logicalKey;
+    // While a player menu is open only Escape is ours (the card closes it).
+    if (_menu != null && key != LogicalKeyboardKey.escape) return false;
+
     void seekBy(int seconds) {
+      final total = _engine.duration;
       final target = _engine.position + Duration(seconds: seconds);
       _engine.seek(
         Duration(
           milliseconds: target.inMilliseconds.clamp(
             0,
-            _engine.duration.inMilliseconds == 0
-                ? 1 << 40
-                : _engine.duration.inMilliseconds,
+            total.inMilliseconds == 0 ? 1 << 40 : total.inMilliseconds,
           ),
         ),
       );
+      _showChromeNow();
     }
 
-    void bumpVolume(double delta) =>
-        _engine.setVolume((_engine.volume + delta).clamp(0.0, 1.0));
-
-    // Arrows follow the configured step; j/l stay a fixed 10 s because they are
-    // the "jump a chunk" keys, not the fine ones.
-    final step = Session.library.settings.seekStepSeconds;
-    final bindings = <ShortcutActivator, VoidCallback>{
-      for (final a in PlayerKeys.playPause) a: _engine.toggle,
-      for (final a in PlayerKeys.back5) a: () => seekBy(-step),
-      for (final a in PlayerKeys.forward5) a: () => seekBy(step),
-      for (final a in PlayerKeys.back10) a: () => seekBy(-10),
-      for (final a in PlayerKeys.forward10) a: () => seekBy(10),
-      for (final a in PlayerKeys.volumeUp) a: () => bumpVolume(.05),
-      for (final a in PlayerKeys.volumeDown) a: () => bumpVolume(-.05),
-      for (final a in PlayerKeys.mute)
-        a: () => _engine.setVolume(
-              _engine.volume > 0 ? 0 : 1,
-            ),
-      for (final a in PlayerKeys.fullscreen) a: _toggleFullscreen,
-      for (final a in PlayerKeys.captions) a: _openCaptions,
-      for (final a in PlayerKeys.sleep) a: _openSleep,
-      for (final a in PlayerKeys.theatre) a: _openChapters,
-    };
+    if (PlayerKeys.playPause.any(_accepts(event))) {
+      unawaited(_engine.toggle());
+      _showChromeNow();
+      return true;
+    }
+    // ← / → are the *fine* step and J / L the coarse one, exactly as YouTube
+    // splits them: arrows 5 s, J/L 10 s. This page used to make both 10 s, which
+    // left no keyboard way to back up a few seconds — and the key map in
+    // player_shortcuts.dart already claimed 5 s, so the documentation and the
+    // behaviour disagreed.
+    if (PlayerKeys.back10.any(_accepts(event))) {
+      seekBy(-10);
+      return true;
+    }
+    if (PlayerKeys.forward10.any(_accepts(event))) {
+      seekBy(10);
+      return true;
+    }
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      seekBy(-5);
+      return true;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      seekBy(5);
+      return true;
+    }
+    if (key == LogicalKeyboardKey.arrowUp ||
+        PlayerKeys.volumeUp.any(_accepts(event))) {
+      _engine.setVolume((_engine.volume + .05).clamp(0.0, 1.0));
+      _showChromeNow();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.arrowDown ||
+        PlayerKeys.volumeDown.any(_accepts(event))) {
+      _engine.setVolume((_engine.volume - .05).clamp(0.0, 1.0));
+      _showChromeNow();
+      return true;
+    }
+    if (PlayerKeys.mute.any(_accepts(event))) {
+      _engine.setVolume(_engine.volume > 0 ? 0 : 1);
+      _showChromeNow();
+      return true;
+    }
+    if (PlayerKeys.fullscreen.any(_accepts(event))) {
+      _toggleFullscreen();
+      return true;
+    }
+    if (PlayerKeys.captions.any(_accepts(event))) {
+      unawaited(_openCaptions(_menuAnchor));
+      return true;
+    }
+    if (PlayerKeys.sleep.any(_accepts(event))) {
+      unawaited(_openSleep(_menuAnchor));
+      return true;
+    }
+    if (PlayerKeys.theatre.any(_accepts(event))) {
+      unawaited(_openChapters(_menuAnchor));
+      return true;
+    }
+    // Home / End: the two keys YouTube puts at the ends of the seek bar. Home is
+    // 0:00; End is the last few seconds rather than the very end, because
+    // landing exactly on the end immediately completes the video.
+    if (key == LogicalKeyboardKey.home) {
+      unawaited(_engine.seek(Duration.zero));
+      _showChromeNow();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.end) {
+      final total = _engine.duration;
+      if (total > const Duration(seconds: 6)) {
+        unawaited(_engine.seek(total - const Duration(seconds: 5)));
+        _showChromeNow();
+      }
+      return true;
+    }
+    // Shift + ? — the cheat sheet, in the app as well as the shell. `question` as
+    // well as `slash + shift`: see the note in `shell.dart`.
+    if (isShortcutSheetChord(event)) {
+      unawaited(showShortcutsSheet(context));
+      return true;
+    }
+    if (key == LogicalKeyboardKey.escape) {
+      if (_menu != null) {
+        _closeMenu(null);
+        return true;
+      }
+      _goBack();
+      return true;
+    }
+    // Shift + . / Shift + , step the rate, like YouTube's `>` and `<`.
+    if (PlayerKeys.speedUp.any(_accepts(event))) {
+      _stepSpeed(1);
+      return true;
+    }
+    if (PlayerKeys.speedDown.any(_accepts(event))) {
+      _stepSpeed(-1);
+      return true;
+    }
+    // `i` opens the mini player, the one desktop key this player was missing
+    // from YouTube's set. It works the way the back chevron does — the engine
+    // keeps playing and the shell shows the floating card — because pop is what
+    // "minimise" means here (`PlaybackHost` owns the engine, not the route).
+    if (PlayerKeys.miniPlayer.any(_accepts(event))) {
+      _goBack();
+      return true;
+    }
+    // 0–9 jump to a tenth of the video, as every player's do.
     for (var i = 0; i <= 9; i++) {
-      bindings[SingleActivator(
-        LogicalKeyboardKey(LogicalKeyboardKey.digit0.keyId + i),
-      )] = () {
+      if (key.keyId == LogicalKeyboardKey.digit0.keyId + i ||
+          key.keyId == LogicalKeyboardKey.numpad0.keyId + i) {
         final total = _engine.duration.inMilliseconds;
-        if (total <= 0) return;
-        _engine.seek(Duration(milliseconds: (total * i / 10).round()));
-      };
+        if (total <= 0) return false;
+        unawaited(
+          _engine.seek(Duration(milliseconds: (total * i / 10).round())),
+        );
+        return true;
+      }
     }
-    return bindings;
+    return false;
   }
+
+  /// The steps YouTube offers, in the order `Shift + .` walks them.
+  static const _speedSteps = <double>[
+    .25,
+    .5,
+    .75,
+    1,
+    1.25,
+    1.5,
+    1.75,
+    2,
+  ];
+
+  /// One step up or down the rate list. Stops at the ends instead of wrapping:
+  /// wrapping from 2× back to 0.25× is never what someone pressing "faster"
+  /// wanted.
+  void _stepSpeed(int direction) {
+    final now = _engine.speed;
+    var index = _speedSteps.indexWhere((v) => (v - now).abs() < .01);
+    if (index < 0) {
+      // A rate set from the menu that is not on the ladder (2.5×): start from
+      // the nearest rung rather than refusing to move.
+      index = _speedSteps.indexWhere((v) => v > now);
+      if (index < 0) index = _speedSteps.length - 1;
+      if (direction < 0) index = (index - 1).clamp(0, _speedSteps.length - 1);
+    } else {
+      index = (index + direction).clamp(0, _speedSteps.length - 1);
+    }
+    final next = _speedSteps[index];
+    unawaited(_engine.setSpeed(next));
+    showPlayerToast(context, '${next % 1 == 0 ? next.toInt() : next}× speed');
+  }
+
+  /// Does a [ShortcutActivator] describe this key event? Delegates to the
+  /// activator itself, so `SingleActivator(ctrl: true)` and friends keep their
+  /// modifier rules instead of me re-implementing them.
+  static bool Function(ShortcutActivator) _accepts(KeyEvent event) =>
+      (a) => a.accepts(event, HardwareKeyboard.instance);
 
   static String _compact(int n) {
     if (n >= 1000000) {
@@ -1861,9 +2485,12 @@ class _PlayerSurface extends StatelessWidget {
     required this.fullscreen,
     required this.showChrome,
     required this.onToggleChrome,
+    required this.onHover,
+    required this.onBarHover,
+    required this.onSurfaceTap,
+    required this.onDoubleTapFullscreen,
     required this.onToggleFullscreen,
     required this.onRetry,
-    this.onDismissError,
     required this.clock,
     required this.chapters,
     required this.isLive,
@@ -1873,97 +2500,113 @@ class _PlayerSurface extends StatelessWidget {
     required this.onSpeed,
     required this.onSleep,
     required this.onChapters,
+    required this.onQuality,
+    required this.barKey,
     required this.onMinimise,
+    required this.locked,
+    required this.onToggleLock,
+    required this.pinchGestures,
+    required this.onPinchOut,
+    required this.onPinchIn,
+    required this.onBack,
+    required this.audioOnly,
     required this.volume,
     required this.dim,
     required this.onVolume,
     required this.onDim,
+    this.dragGestures = true,
+    this.channel = '',
+    this.hideCursor = false,
+    this.onLeave,
     this.skipOffer,
     this.onSkipOffer,
     this.seekStepSeconds = 10,
     this.doubleTapSeek = true,
     this.holdToSpeedUp = true,
     this.onHoldSpeed,
-    this.onSwipe,
-    this.onZoom,
-    this.onChromeHover,
-    this.onSettings,
-    this.onCast,
-    this.onNext,
-    this.onPrevious,
-    this.buffering = false,
-    this.stalled = false,
-    this.locked = false,
-    this.onUnlock,
-    this.ambient = false,
   });
 
   final PlayerEngine engine;
+  final GlobalKey barKey;
   final String thumbnail;
   final String title;
+  final String channel;
   final bool loading;
   final String? error;
   final List<core.SponsorSegment> segments;
   final bool fullscreen;
   final bool showChrome;
   final VoidCallback onToggleChrome;
+
+  /// Pointer entered the picture: on a desktop the chrome comes back without a
+  /// click, which is the behaviour every video player has and this one did not.
+  final VoidCallback onHover;
+
+  /// Pointer entered / left the control bar. While it is over the bar the
+  /// auto-hide timer is parked, so the bar cannot vanish under a click.
+  final ValueChanged<bool> onBarHover;
+
+  /// A click or tap on the picture, with the device that made it.
+  final ValueChanged<PointerDeviceKind> onSurfaceTap;
+
+  /// Double click / double tap on the picture.
+  final VoidCallback onDoubleTapFullscreen;
+
   final VoidCallback onToggleFullscreen;
   final VoidCallback onRetry;
-
-  /// Leave the picture alone: clear a failure the user does not want to act on.
-  /// Only offered when there is a picture behind the card.
-  final VoidCallback? onDismissError;
   final String Function(Duration) clock;
   final List<core.Chapter> chapters;
   final bool isLive;
   final LoopMode repeatMode;
   final VoidCallback onRepeat;
-  final VoidCallback onCaptions;
-  final VoidCallback onSpeed;
-  final VoidCallback onSleep;
-  final VoidCallback onChapters;
+
+  /// Player menus are anchored to the button that opened them, so every one of
+  /// these takes that button's context — a floating menu needs to know where to
+  /// float.
+  final void Function(BuildContext) onCaptions;
+  final void Function(BuildContext) onSpeed;
+  final void Function(BuildContext) onSleep;
+  final void Function(BuildContext) onChapters;
+  final void Function(BuildContext) onQuality;
   final VoidCallback onMinimise;
+
+  /// Touch lock, and the button that turns it off again.
+  final bool locked;
+  final VoidCallback onToggleLock;
+
+  /// Pinch out → fullscreen, pinch in → the mini player.
+  final bool pinchGestures;
+  final VoidCallback onPinchOut;
+  final VoidCallback onPinchIn;
+
+  /// Leave the player: out of fullscreen first, then off the page.
+  final VoidCallback onBack;
+
+  /// Audio-only mode has no picture by design, so a missing frame is not news.
+  final bool audioOnly;
   final double volume;
   final double dim;
   final ValueChanged<double> onVolume;
   final ValueChanged<double> onDim;
 
+  /// Drag gestures (brightness, volume, scrubbing by dragging the picture).
+  ///
+  /// False on a desktop: a mouse drag across a video is how you select text or
+  /// miss a button, and every desktop player — YouTube, VLC, mpv — uses the
+  /// keyboard for volume instead. The player there answers clicks only, plus
+  /// arrow up/down for volume.
+  final bool dragGestures;
+
+  /// Hide the pointer: true while the chrome is down and the video is playing.
+  final bool hideCursor;
+
+  /// The pointer left the player box.
+  final VoidCallback? onLeave;
+
   final int seekStepSeconds;
   final bool doubleTapSeek;
   final bool holdToSpeedUp;
   final ValueChanged<bool>? onHoldSpeed;
-
-  /// A vertical swipe on the picture, already resolved to an intent.
-  final ValueChanged<SwipeIntent>? onSwipe;
-
-  /// A pinch that crossed the fill or fit threshold.
-  final ValueChanged<ZoomIntent>? onZoom;
-
-  /// A pointer entering or leaving the chrome itself.
-  final ValueChanged<bool>? onChromeHover;
-
-  /// The gear in the top-right corner: the player's own menu.
-  final VoidCallback? onSettings;
-
-  /// Cast. Orin has nowhere to cast to, so this is a hint rather than a
-  /// control: it says so instead of pretending to search for a device.
-  final VoidCallback? onCast;
-
-  /// The next and previous videos of the queue, if the queue has them.
-  final VoidCallback? onNext;
-  final VoidCallback? onPrevious;
-
-  /// The player is waiting for data, or has run out of what it downloaded.
-  final bool buffering;
-  final bool stalled;
-
-  /// Touch lock: the picture ignores everything but the unlock pill.
-  final bool locked;
-  final VoidCallback? onUnlock;
-
-  /// Ambient mode: a soft halo of the brand colour around the picture, the way
-  /// a TV backlight spills onto the wall behind it.
-  final bool ambient;
 
   /// Manual SponsorBlock mode: the segment to offer, or null.
   final core.SponsorSegment? skipOffer;
@@ -1976,331 +2619,443 @@ class _PlayerSurface extends StatelessWidget {
         ? Duration(seconds: engine.info?.durationSeconds ?? 0)
         : engine.duration;
 
-    final surface = PlayerGestureLayer(
-      position: engine.position,
-      duration: duration,
-      volume: volume,
-      dim: dim,
-      onSeek: engine.seek,
-      onVolume: onVolume,
-      onDim: onDim,
-      onTap: onToggleChrome,
-      seekStep: Duration(seconds: seekStepSeconds),
-      doubleTapSeek: doubleTapSeek,
-      holdToSpeedUp: holdToSpeedUp,
-      onHoldSpeed: onHoldSpeed,
-      fullscreen: fullscreen,
-      onSwipe: onSwipe,
-      onZoom: onZoom,
-      // The surface is measured here rather than left to AspectRatio inside a
-      // Column. AspectRatio keeps 16:9 by shrinking *width* when the height cap
-      // binds, and a shrunk box in a stretched row sits against the left edge —
-      // which is the black band down one side of the picture that a desktop user
-      // sees on a short window. Width follows the space, height follows the
-      // width, the cap only decides which of the two wins, and the result is
-      // centred.
-      child: LayoutBuilder(
-        builder: (context, box) {
-          final cap = fullscreen
-              ? box.maxHeight
-              // 320 px was the phone layout's ceiling and it applied to a
-              // 1440 px desktop too. A proportion of the window grows with the
-              // screen and leaves the phone layout unchanged.
-              : MediaQuery.sizeOf(context).height * 0.58;
-          final maxWidth = box.maxWidth;
-          var width = maxWidth;
-          var height = width * 9 / 16;
-          if (height > cap) {
-            height = cap;
-            width = height * 16 / 9;
-          }
-          return Center(
+    return LayoutBuilder(
+      builder: (context, box) {
+        final cap = fullscreen
+            ? box.maxHeight
+            // 320 px was the phone layout's ceiling and it applied to a
+            // 1440 px desktop too. A proportion of the window grows with the
+            // screen and leaves the phone layout unchanged. 58 % left an
+            // obvious band of empty page under a 16:9 picture on a desktop
+            // window; 72 % is the largest ratio that still leaves the title,
+            // the actions and the first row of "Up next" above the fold.
+            : MediaQuery.sizeOf(context).height * 0.72;
+        // The picture's own shape, not an assumed 16:9: a 4:3 upload in a
+        // 16:9 box is the other half of "the video does not fill the width".
+        final aspect = engine.aspectRatio.clamp(0.75, 2.4);
+        final maxWidth = box.maxWidth;
+        var width = maxWidth;
+        var height = width / aspect;
+        if (height > cap) {
+          height = cap;
+          width = height * aspect;
+        }
+        return Center(
+          child: MouseRegion(
+            // The pointer is part of the chrome: while the video plays with the
+            // bar down, an arrow floating over the picture is the one thing that
+            // still says "web page". Buttons and the bar declare their own
+            // cursors, so they win whenever they are on screen.
+            cursor:
+                hideCursor ? SystemMouseCursors.none : SystemMouseCursors.basic,
+            onExit: (_) => onLeave?.call(),
             child: SizedBox(
               width: width,
               height: height,
-              child: ColoredBox(
-                color: Colors.black,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (controller != null)
-                      mk.Video(
-                        controller: controller,
-                        controls: null,
-                        fit: resizeFitFor(Session.library.settings.resizeMode),
-                        // Caption size is a global preference; media_kit scales its
-                        // 32 px default by the factor here rather than us re-drawing
-                        // the subtitles, which is why the styling stays consistent
-                        // between the small player and fullscreen.
-                        subtitleViewConfiguration: mk.SubtitleViewConfiguration(
-                          style: const TextStyle(
-                            height: 1.35,
-                            fontSize: 32,
-                            color: Color(0xffffffff),
-                            fontWeight: FontWeight.w600,
-                            backgroundColor: Color(0xcc000000),
-                          ),
-                          textScaler: TextScaler.linear(
-                            captionScaleFor(
-                              Session.library.settings.captionSize,
-                            ),
-                          ),
-                        ),
-                      )
-                    else ...[
-                      if (thumbnail.isNotEmpty)
-                        Image.network(
-                          thumbnail,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => ColoredBox(
-                            color: OrinColor.bg1,
-                          ),
-                        )
-                      else
-                        const SkeletonGroup(
-                          child: SkeletonBox(radius: 0),
-                        ),
-                      if (loading)
-                        Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SizedBox(
-                                width: 26,
-                                height: 26,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.2,
-                                  color: OrinColor.brand1,
-                                ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  // The gesture surface wraps the picture only; the chrome is a
+                  // sibling above it. A full-size gesture layer that *contained*
+                  // the control bar took every press meant for a button — tapping
+                  // pause toggled the chrome instead of pausing, which is exactly
+                  // what "the controls don't work" looks like.
+                  PlayerGestureLayer(
+                    dragGestures: dragGestures,
+                    position: engine.position,
+                    duration: duration,
+                    volume: volume,
+                    dim: dim,
+                    onSeek: engine.seek,
+                    onVolume: onVolume,
+                    onDim: onDim,
+                    onTap: onToggleChrome,
+                    onSurfaceTap: onSurfaceTap,
+                    onDoubleTapFullscreen: onDoubleTapFullscreen,
+                    isPlaying: engine.isPlaying,
+                    systemGestureInsets:
+                        MediaQuery.maybeSystemGestureInsetsOf(context) ??
+                            EdgeInsets.zero,
+                    onHover: onHover,
+                    seekStep: Duration(seconds: seekStepSeconds),
+                    doubleTapSeek: doubleTapSeek,
+                    holdToSpeedUp: holdToSpeedUp,
+                    onHoldSpeed: onHoldSpeed,
+                    locked: locked,
+                    onLockedTap: onToggleLock,
+                    pinchGestures: pinchGestures,
+                    onPinchOut: onPinchOut,
+                    onPinchIn: onPinchIn,
+                    child: ColoredBox(
+                      color: Colors.black,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          // Unmounting the video at the end threw the last
+                          // frame away and painted the thumbnail instead: a
+                          // visible black gap between "finished" and "next
+                          // video", which is the report. mpv holds the last
+                          // frame, so the widget stays mounted and the next
+                          // video simply replaces what it is showing.
+                          if (controller != null)
+                            mk.Video(
+                              // Keyed by the controller: the CPU fallback replaces it,
+                              // and without a new key the element keeps the old
+                              // (broken) video output and the picture never returns.
+                              key: ObjectKey(controller),
+                              controller: controller,
+                              controls: null,
+                              fit: resizeFitFor(
+                                Session.library.settings.resizeMode,
                               ),
-                              const SizedBox(height: 10),
-                              // Resolving is usually instant, but on a bot-checked
-                              // video Orin has to run BotGuard first and that is
-                              // seconds, not milliseconds. Saying so is cheaper than
-                              // letting it look frozen.
-                              Text(
-                                'Resolving streams',
-                                style: OrinType.caption.copyWith(
-                                  fontSize: 11,
-                                  color: OrinColor.ink2,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                    ],
-
-                    if (error != null)
-                      Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(OrinSpace.x5),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                'Cannot play this video',
-                                style: OrinType.body.copyWith(
+                              // Caption size is a global preference; media_kit scales its
+                              // 32 px default by the factor here rather than us re-drawing
+                              // the subtitles, which is why the styling stays consistent
+                              // between the small player and fullscreen.
+                              subtitleViewConfiguration:
+                                  mk.SubtitleViewConfiguration(
+                                style: const TextStyle(
+                                  height: 1.35,
+                                  fontSize: 32,
+                                  color: Color(0xffffffff),
                                   fontWeight: FontWeight.w600,
+                                  backgroundColor: Color(0xcc000000),
                                 ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                error!,
-                                // Four lines of explanation, not three: the bot-check
-                                // message is longer than the old one and truncating it
-                                // mid-sentence is how a clear answer becomes a riddle.
-                                maxLines: 5,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                                style: OrinType.caption.copyWith(fontSize: 11),
-                              ),
-                              const SizedBox(height: OrinSpace.x3),
-                              GestureDetector(
-                                onTap: onRetry,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 8,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    gradient: OrinColor.brandGradient,
-                                    borderRadius: BorderRadius.circular(
-                                      OrinRadius.pill,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    'Try another client',
-                                    style: OrinType.caption.copyWith(
-                                      color: OrinColor.onBrand,
-                                      fontWeight: FontWeight.w700,
-                                    ),
+                                textScaler: TextScaler.linear(
+                                  captionScaleFor(
+                                    Session.library.settings.captionSize,
                                   ),
                                 ),
                               ),
-                              // One action, and it was "leave": a misreported
-                              // complaint over a working picture left the
-                              // player with no way back in. When there is a
-                              // picture, there is now a way to keep it.
-                              if (controller != null &&
-                                  onDismissError != null) ...[
-                                const SizedBox(height: 10),
-                                GestureDetector(
-                                  onTap: onDismissError,
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 6,
+                            )
+                          else ...[
+                            if (thumbnail.isNotEmpty)
+                              Image.network(
+                                thumbnail,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => ColoredBox(
+                                  color: OrinColor.bg1,
+                                ),
+                              )
+                            else
+                              const SkeletonGroup(
+                                child: SkeletonBox(radius: 0),
+                              ),
+                            if (loading)
+                              Center(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    SizedBox(
+                                      width: 26,
+                                      height: 26,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.2,
+                                        color: OrinColor.brand1,
+                                      ),
                                     ),
-                                    child: Text(
-                                      'Keep watching',
+                                    const SizedBox(height: 10),
+                                    // Resolving is usually instant, but on a bot-checked
+                                    // video Orin has to run BotGuard first and that is
+                                    // seconds, not milliseconds. Saying so is cheaper than
+                                    // letting it look frozen.
+                                    Text(
+                                      'Resolving streams',
                                       style: OrinType.caption.copyWith(
-                                        fontSize: 11.5,
+                                        fontSize: 11,
                                         color: OrinColor.ink2,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+
+                          // No decoded frame yet — the stream just opened, or
+                          // it ended and mpv let go of the last one. The video
+                          // texture paints black in that window, and that is the
+                          // "black screen for a few seconds" in the report; the
+                          // thumbnail covers it until a frame arrives, and goes
+                          // away the moment the engine reports one.
+                          if (thumbnail.isNotEmpty && !engine.hasPicture)
+                            IgnorePointer(
+                              child: Image.network(
+                                thumbnail,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) =>
+                                    const SizedBox.shrink(),
+                              ),
+                            ),
+
+                          if (error != null)
+                            Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(OrinSpace.x5),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      'Cannot play this video',
+                                      style: OrinType.body.copyWith(
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      error!,
+                                      // Four lines of explanation, not three: the bot-check
+                                      // message is longer than the old one and truncating it
+                                      // mid-sentence is how a clear answer becomes a riddle.
+                                      maxLines: 5,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: OrinType.caption
+                                          .copyWith(fontSize: 11),
+                                    ),
+                                    const SizedBox(height: OrinSpace.x3),
+                                    GestureDetector(
+                                      onTap: onRetry,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 8,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          gradient: OrinColor.brandGradient,
+                                          borderRadius: BorderRadius.circular(
+                                            OrinRadius.pill,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          'Try another client',
+                                          style: OrinType.caption.copyWith(
+                                            color: OrinColor.onBrand,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+
+                          // The manual skip button. Outside the fading chrome on purpose:
+                          // in manual mode this is the only way past the segment, so it
+                          // must survive the controls hiding.
+                          if (skipOffer != null)
+                            Positioned(
+                              right: OrinSpace.x3,
+                              bottom: 34,
+                              child: GestureDetector(
+                                onTap: onSkipOffer,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 7,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: sponsorColor(
+                                      skipOffer!.category,
+                                    ).withValues(alpha: .92),
+                                    borderRadius:
+                                        BorderRadius.circular(OrinRadius.pill),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        'Skip ${skipOffer!.category}',
+                                        style: OrinType.caption.copyWith(
+                                          fontSize: 11.5,
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      const Icon(
+                                        Icons.skip_next_rounded,
+                                        size: 15,
+                                        color: Colors.white,
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-
-                    // The spinner the brief asks for: while the player is
-                    // waiting for data, and — worded differently — when it has
-                    // run out of what it downloaded, which is the case people
-                    // actually complain about.
-                    if (buffering || stalled)
-                      Center(child: BufferingBadge(stalled: stalled)),
-
-                    // Touch lock: the pill is the only thing left on the
-                    // picture, and the only way back.
-                    if (locked)
-                      Positioned(
-                        left: 10,
-                        top: 10,
-                        child: LockPill(onUnlock: onUnlock),
-                      ),
-
-                    // The manual skip button. Outside the fading chrome on purpose:
-                    // in manual mode this is the only way past the segment, so it
-                    // must survive the controls hiding.
-                    if (skipOffer != null)
-                      Positioned(
-                        right: OrinSpace.x3,
-                        bottom: 34,
-                        child: GestureDetector(
-                          onTap: onSkipOffer,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 7,
+                              ),
                             ),
-                            decoration: BoxDecoration(
-                              color: sponsorColor(
-                                skipOffer!.category,
-                              ).withValues(alpha: .92),
-                              borderRadius:
-                                  BorderRadius.circular(OrinRadius.pill),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  'Skip ${skipOffer!.category}',
-                                  style: OrinType.caption.copyWith(
-                                    fontSize: 11.5,
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w700,
+
+                          // The video track produced no frame. Silence is not an
+                          // answer: say what happened and offer the two things that
+                          // can help.
+                          if (engine.videoStalled && !audioOnly)
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              top: 0,
+                              child: Center(
+                                child: Container(
+                                  margin: const EdgeInsets.only(top: 52),
+                                  padding:
+                                      const EdgeInsets.fromLTRB(14, 10, 10, 10),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: .72),
+                                    borderRadius:
+                                        BorderRadius.circular(OrinRadius.pill),
+                                    border: Border.all(color: Colors.white24),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.info_outline_rounded,
+                                        size: 16,
+                                        color: Colors.white,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'Playing audio — the picture did not start',
+                                        style: OrinType.caption.copyWith(
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      _PlayerRoundButton(
+                                        glyph: Icons.refresh_rounded,
+                                        tooltip: 'Try the picture again',
+                                        size: 26,
+                                        onTap: onRetry,
+                                      ),
+                                    ],
                                   ),
                                 ),
-                                const SizedBox(width: 4),
-                                const Icon(
-                                  Icons.skip_next_rounded,
-                                  size: 15,
-                                  color: Colors.white,
-                                ),
-                              ],
+                              ),
                             ),
-                          ),
-                        ),
+                        ],
                       ),
-
-                    // chrome
-                    AnimatedOpacity(
-                      duration: OrinMotion.fast,
+                    ),
+                  ),
+                  // chrome: fades and lifts a few pixels rather than blinking
+                  // out — the blink is what reads as "the bar disappeared"
+                  AnimatedSlide(
+                    duration: OrinMotion.base,
+                    curve: OrinMotion.out,
+                    offset: showChrome ? Offset.zero : const Offset(0, .03),
+                    child: AnimatedOpacity(
+                      duration: OrinMotion.base,
+                      curve: OrinMotion.out,
                       opacity: showChrome ? 1 : 0,
                       child: IgnorePointer(
                         ignoring: !showChrome,
-                        child: MouseRegion(
-                          onEnter: (_) => onChromeHover?.call(true),
-                          onExit: (_) => onChromeHover?.call(false),
-                          child: Container(
-                            decoration: const BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [
-                                  Color(0x66000000),
-                                  Color(0x00000000),
-                                  Color(0x99000000),
-                                ],
-                                stops: [0, .45, 1],
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            // The scrim is decoration, not a surface: painted
+                            // with a DecoratedBox inside an IgnorePointer so the
+                            // gradient cannot swallow a click. A BoxDecoration's
+                            // hitTest answers "yes, inside me", so a plain
+                            // Container here made the whole picture a dead zone
+                            // for as long as the chrome was up — which, on a
+                            // desktop, is as long as the pointer is over it.
+                            const IgnorePointer(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Color(0xA6000000),
+                                      Color(0x00000000),
+                                      Color(0x00000000),
+                                      Color(0xB3000000),
+                                      Color(0xF0000000),
+                                    ],
+                                    stops: [0, .22, .55, .84, 1],
+                                  ),
+                                ),
                               ),
                             ),
-                            child: PlayerChromeInsets(
-                              fullscreen: fullscreen,
+                            // The bar's own hover region: see _setBarHover.
+                            MouseRegion(
+                              onEnter: (_) => onBarHover(true),
+                              onExit: (_) => onBarHover(false),
                               child: Column(
                                 children: [
-                                  // Top row: the way out on the left, the three
-                                  // things a phone player puts top-right —
-                                  // captions, settings, cast.
-                                  Row(
-                                    children: [
-                                      const SizedBox(width: OrinSpace.x2),
-                                      PlayerChromeButton(
-                                        icon: OrinIcons.back,
-                                        onTap: () =>
-                                            Navigator.of(context).maybePop(),
-                                      ),
-                                      const Spacer(),
-                                      PlayerChromeButton(
-                                        icon: OrinIcons.captions,
-                                        size: 19,
-                                        tooltip: 'Subtitles',
-                                        active: engine.caption != null,
-                                        onTap: onCaptions,
-                                      ),
-                                      PlayerChromeButton(
-                                        icon: OrinIcons.settings,
-                                        size: 19,
-                                        tooltip: 'Settings',
-                                        enabled: onSettings != null,
-                                        onTap: onSettings ?? () {},
-                                      ),
-                                      PlayerChromeButton(
-                                        icon: OrinIcons.cast,
-                                        size: 18,
-                                        tooltip: 'Cast',
-                                        color: OrinColor.ink2,
-                                        enabled: onCast != null,
-                                        onTap: onCast ?? () {},
-                                      ),
-                                      const SizedBox(width: OrinSpace.x3),
-                                    ],
+                                  // The name rides in the top scrim and fades with
+                                  // everything else. Windowed, the page header also
+                                  // carries it; fullscreen, the header is gone and this
+                                  // is the only place the video is identified — which is
+                                  // why it belongs to the chrome rather than to the
+                                  // picture.
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      OrinSpace.x4,
+                                      OrinSpace.x3,
+                                      OrinSpace.x4,
+                                      0,
+                                    ),
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              // Fullscreen only. Inline,
+                                              // the page already shows this
+                                              // title directly under the
+                                              // picture, and the copy of it
+                                              // inside the player was the
+                                              // duplicate in the report — two
+                                              // identical headings, one black
+                                              // and one over the video.
+                                              if (fullscreen)
+                                                Text(
+                                                  title,
+                                                  maxLines: 2,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style:
+                                                      OrinType.title.copyWith(
+                                                    fontSize: 17,
+                                                    fontWeight:
+                                                        FontWeight.w700,
+                                                    color: Colors.white,
+                                                  ),
+                                                ),
+                                              if (channel.isNotEmpty)
+                                                Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                    top: 2,
+                                                  ),
+                                                  child: Text(
+                                                    channel,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: OrinType.caption
+                                                        .copyWith(
+                                                      fontSize: 12,
+                                                      color: Colors.white
+                                                          .withValues(
+                                                        alpha: .78,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                   const Spacer(),
-                                  // The cluster every phone player puts in the
-                                  // middle of the picture.
-                                  PlaybackCluster(
-                                    playing: engine.isPlaying,
-                                    onPlayPause: engine.toggle,
-                                    onPrevious: onPrevious,
-                                    onNext: onNext,
-                                  ),
-                                  const Spacer(),
-                                  PlayerScrubBar(
+                                  _ScrubBar(
+                                    previewImage: thumbnail,
+                                    bufferAhead: engine.bufferAhead,
                                     position: engine.position,
                                     duration: duration,
                                     segments: segments,
@@ -2310,47 +3065,37 @@ class _PlayerSurface extends StatelessWidget {
                                     sleepRemaining: engine.sleepRemaining,
                                     isLive: isLive,
                                     onGoLive: engine.seekToLive,
-                                    bufferedTo: engine.bufferedTo,
                                   ),
-                                  const SizedBox(height: 2),
-                                  // One control bar along the bottom, the way a desktop
-                                  // player arranges things. This used to be a
-                                  // centre-of-the-picture play cluster plus a strip of
-                                  // ten 18 px icons: the buttons sat on top of the video,
-                                  // nothing said what it did, and on a 24-inch screen
-                                  // every target was the size of a full stop.
+                                  const SizedBox(height: 4),
                                   Padding(
+                                    key: barKey,
                                     padding: const EdgeInsets.fromLTRB(
-                                      OrinSpace.x1,
-                                      0,
                                       OrinSpace.x2,
+                                      0,
+                                      OrinSpace.x1,
                                       OrinSpace.x1,
                                     ),
-                                    // A phone player is 360 dp wide and eight
-                                    // controls plus a volume slider do not fit in
-                                    // it. The bar keeps the essentials at every width
-                                    // and adds the rest as room appears.
                                     child: LayoutBuilder(
                                       builder: (context, bar) {
                                         final hasVolume = bar.maxWidth >= 560;
                                         final hasExtras = bar.maxWidth >= 420;
                                         return Row(
                                           children: [
-                                            PlayerChromeButton(
+                                            _PlayerRoundButton(
                                               icon: engine.isPlaying
                                                   ? OrinIcons.pause
                                                   : OrinIcons.play,
-                                              size: 24,
-                                              glass: true,
                                               tooltip: engine.isPlaying
                                                   ? 'Pause'
                                                   : 'Play',
+                                              size: 22,
+                                              emphasis: true,
                                               onTap: engine.toggle,
                                             ),
-                                            const SizedBox(width: 2),
+                                            const SizedBox(width: OrinSpace.x1),
                                             PlayerChromeButton(
                                               icon: OrinIcons.rew10,
-                                              size: 20,
+                                              size: 22,
                                               tooltip:
                                                   'Back $seekStepSeconds s',
                                               onTap: () => engine.seek(
@@ -2362,7 +3107,7 @@ class _PlayerSurface extends StatelessWidget {
                                             ),
                                             PlayerChromeButton(
                                               icon: OrinIcons.fwd10,
-                                              size: 20,
+                                              size: 22,
                                               tooltip:
                                                   'Forward $seekStepSeconds s',
                                               onTap: () => engine.seek(
@@ -2376,65 +3121,102 @@ class _PlayerSurface extends StatelessWidget {
                                               const SizedBox(
                                                 width: OrinSpace.x2,
                                               ),
-                                              _VolumeControl(
-                                                engine: engine,
-                                                onVolume: onVolume,
+                                              PlayerVolumeControl(
+                                                value: engine.volume,
+                                                onVolume: (v) {
+                                                  onVolume(v);
+                                                  engine.setVolume(v);
+                                                },
                                               ),
                                             ],
                                             const Spacer(),
-                                            PlayerChromeButton(
-                                              icon: OrinIcons.captions,
-                                              size: 19,
-                                              tooltip: 'Subtitles',
-                                              active: engine.caption != null,
-                                              onTap: onCaptions,
+                                            Builder(
+                                              builder: (ctx) =>
+                                                  PlayerChromeButton(
+                                                icon: OrinIcons.captions,
+                                                size: 21,
+                                                tooltip: 'Subtitles',
+                                                active: engine.caption != null,
+                                                onTap: () => onCaptions(ctx),
+                                              ),
                                             ),
+                                            // Quality belongs where people look
+                                            // for it: in the player, next to the
+                                            // other things that change the picture.
                                             if (hasExtras)
-                                              PlayerChromeButton(
-                                                icon: OrinIcons.speed,
-                                                size: 19,
-                                                tooltip: 'Playback speed',
-                                                active: engine.speed != 1,
-                                                onTap: onSpeed,
+                                              Builder(
+                                                builder: (ctx) =>
+                                                    PlayerChromeButton(
+                                                  icon: OrinIcons.sliders,
+                                                  size: 21,
+                                                  tooltip: 'Quality',
+                                                  onTap: () => onQuality(ctx),
+                                                ),
+                                              ),
+                                            if (hasExtras)
+                                              Builder(
+                                                builder: (ctx) =>
+                                                    PlayerChromeButton(
+                                                  icon: OrinIcons.speed,
+                                                  size: 21,
+                                                  tooltip: 'Playback speed',
+                                                  active: engine.speed != 1,
+                                                  onTap: () => onSpeed(ctx),
+                                                ),
                                               ),
                                             if (hasExtras &&
                                                 chapters.isNotEmpty)
-                                              PlayerChromeButton(
-                                                icon: OrinIcons.bookmark,
-                                                size: 19,
-                                                tooltip: 'Chapters',
-                                                onTap: onChapters,
+                                              Builder(
+                                                builder: (ctx) =>
+                                                    PlayerChromeButton(
+                                                  icon: OrinIcons.bookmark,
+                                                  size: 21,
+                                                  tooltip: 'Chapters',
+                                                  onTap: () => onChapters(ctx),
+                                                ),
                                               ),
                                             if (hasVolume)
                                               PlayerChromeButton(
                                                 icon: OrinIcons.repeat,
-                                                size: 19,
+                                                size: 21,
                                                 tooltip: 'Loop',
                                                 active:
                                                     repeatMode != LoopMode.off,
                                                 onTap: onRepeat,
                                               ),
                                             if (hasVolume)
-                                              PlayerChromeButton(
-                                                icon: OrinIcons.sleep,
-                                                size: 19,
-                                                tooltip: 'Sleep timer',
-                                                active: engine.sleepRemaining !=
-                                                    null,
-                                                onTap: onSleep,
+                                              Builder(
+                                                builder: (ctx) =>
+                                                    PlayerChromeButton(
+                                                  icon: OrinIcons.sleep,
+                                                  size: 21,
+                                                  tooltip: 'Sleep timer',
+                                                  active:
+                                                      engine.sleepRemaining !=
+                                                          null,
+                                                  onTap: () => onSleep(ctx),
+                                                ),
                                               ),
                                             if (hasVolume)
                                               PlayerChromeButton(
-                                                icon: OrinIcons.pip,
-                                                size: 19,
-                                                tooltip: 'Mini player',
-                                                onTap: onMinimise,
+                                                icon: OrinIcons.lock,
+                                                tooltip: locked
+                                                    ? 'Unlock the controls'
+                                                    : 'Lock the controls',
+                                                active: locked,
+                                                onTap: onToggleLock,
                                               ),
                                             PlayerChromeButton(
+                                              icon: OrinIcons.pip,
+                                              size: 21,
+                                              tooltip: 'Mini player',
+                                              onTap: onMinimise,
+                                            ),
+                                            PlayerChromeButton(
                                               icon: fullscreen
-                                                  ? OrinIcons.back
+                                                  ? OrinIcons.fullscreen
                                                   : OrinIcons.fullscreen,
-                                              size: 19,
+                                              size: 21,
                                               tooltip: fullscreen
                                                   ? 'Leave fullscreen'
                                                   : 'Fullscreen',
@@ -2446,105 +3228,566 @@ class _PlayerSurface extends StatelessWidget {
                                       },
                                     ),
                                   ),
-                                  const SizedBox(height: OrinSpace.x1),
                                 ],
                               ),
                             ),
-                          ),
+                          ],
                         ),
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
-          );
-        },
-      ),
-    );
-
-    if (!ambient) return surface;
-    // Ambient mode: the halo is drawn *behind* the picture, so it never dims a
-    // frame, and it is a shadow rather than a blur of the video because a blur
-    // that has to sample every frame is how a phone loses its frame budget.
-    // 28, not 48: DESIGN.md keeps shadows inside the element, and a halo that
-    // reaches three tiles away is a glow bleeding into the page.
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        boxShadow: [
-          BoxShadow(
-            color: OrinColor.brand1.withValues(alpha: .22),
-            blurRadius: 28,
-            spreadRadius: 4,
           ),
-        ],
-      ),
-      child: surface,
+        );
+      },
     );
   }
 }
 
-/// Speaker icon plus a real volume slider.
-///
-/// A desktop player that can only be made louder by dragging on the picture is
-/// a player with no volume control, which is what this had.
-class _VolumeControl extends StatefulWidget {
-  const _VolumeControl({required this.engine, required this.onVolume});
+class _ScrubBar extends StatefulWidget {
+  const _ScrubBar({
+    this.bufferAhead = Duration.zero,
+    required this.position,
+    required this.duration,
+    required this.segments,
+    required this.chapters,
+    required this.clock,
+    required this.onSeek,
+    this.previewImage = '',
+    this.sleepRemaining,
+    this.isLive = false,
+    this.onGoLive,
+  });
 
-  final PlayerEngine engine;
-  final ValueChanged<double> onVolume;
+  final Duration position;
+  final Duration duration;
+  final List<core.SponsorSegment> segments;
+  final List<core.Chapter> chapters;
+  final String Function(Duration) clock;
+  final ValueChanged<Duration> onSeek;
+
+  /// The frame shown in the hover preview. There is no storyboard here, so the
+  /// video's own poster stands in: it is the right picture, just not the frame
+  /// under the pointer, and a preview card that names the exact second is still
+  /// worth more than a bare number.
+  final String previewImage;
+
+  /// How much media is buffered ahead of the playhead, for the health chip.
+  final Duration bufferAhead;
+
+  final Duration? sleepRemaining;
+  final bool isLive;
+  final Future<void> Function()? onGoLive;
 
   @override
-  State<_VolumeControl> createState() => _VolumeControlState();
+  State<_ScrubBar> createState() => _ScrubBarState();
 }
 
-class _VolumeControlState extends State<_VolumeControl> {
-  double _lastAudible = 1;
+class _ScrubBarState extends State<_ScrubBar> {
+  /// Pointer position across the track, or null when it is not over the bar.
+  double? _hoverX;
+
+  String? get _chapterTitle {
+    if (widget.chapters.isEmpty) return null;
+    final at = widget.position.inSeconds;
+    var current = widget.chapters.first;
+    for (final c in widget.chapters) {
+      if (c.startSeconds <= at) current = c;
+    }
+    return current.title;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final v = widget.engine.volume;
-    final muted = v <= 0.001;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        PlayerChromeButton(
-          icon: muted ? OrinIcons.audio : OrinIcons.audio,
-          size: 18,
-          tooltip: muted ? 'Unmute' : 'Mute',
-          active: muted,
-          onTap: () {
-            final target =
-                muted ? (_lastAudible <= 0 ? 1.0 : _lastAudible) : 0.0;
-            if (!muted) _lastAudible = v;
-            widget.onVolume(target);
-            widget.engine.setVolume(target);
-          },
-        ),
-        SizedBox(
-          width: 84,
-          height: 26,
-          child: SliderTheme(
-            data: SliderThemeData(
-              trackHeight: 3,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 11),
-              activeTrackColor: OrinColor.brand1,
-              inactiveTrackColor: OrinColor.fillMid,
-              thumbColor: OrinColor.ink,
+    final duration = widget.duration;
+    final total = duration.inMilliseconds == 0 ? 1 : duration.inMilliseconds;
+    double frac(int ms) => (ms / total).clamp(0.0, 1.0);
+    final chapter = _chapterTitle;
+    final hover = _hoverX;
+    final grow = hover != null;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: OrinSpace.x4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (chapter != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 3, left: 2),
+              child: Text(
+                chapter,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: OrinType.caption.copyWith(
+                  fontSize: 11,
+                  color: Colors.white.withValues(alpha: .86),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ),
-            child: Slider(
-              value: v.clamp(0.0, 1.0),
-              onChanged: (next) {
-                if (next > 0.001) _lastAudible = next;
-                widget.onVolume(next);
-                widget.engine.setVolume(next);
-              },
+          LayoutBuilder(
+            builder: (context, box) {
+              final width = box.maxWidth;
+              void seekTo(Offset local) {
+                final f = (local.dx / width).clamp(0.0, 1.0);
+                widget.onSeek(Duration(milliseconds: (f * total).round()));
+              }
+
+              final hoverFrac =
+                  hover == null ? null : (hover / width).clamp(0.0, 1.0);
+              final hoverAt = hoverFrac == null
+                  ? null
+                  : Duration(milliseconds: (hoverFrac * total).round());
+              // The card is 132 dp wide and must not hang off either end of the
+              // bar, so it is clamped rather than centred blindly.
+              const cardWidth = 132.0;
+              final cardLeft = hover == null
+                  ? 0.0
+                  : (hover - cardWidth / 2)
+                      .clamp(0.0, (width - cardWidth).clamp(0.0, double.infinity));
+
+              return MouseRegion(
+                onHover: (e) => setState(() => _hoverX = e.localPosition.dx),
+                onExit: (_) => setState(() => _hoverX = null),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapDown: (d) => seekTo(d.localPosition),
+                  onHorizontalDragUpdate: (d) => seekTo(d.localPosition),
+                  child: SizedBox(
+                    // Fixed height whatever the hover state: the bar sits on top
+                    // of a Spacer, so growing the box itself would shunt the
+                    // controls up and down as the pointer crosses it.
+                    height: 26,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      alignment: Alignment.centerLeft,
+                      children: [
+                        Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            AnimatedContainer(
+                              duration: OrinMotion.fast,
+                              curve: OrinMotion.out,
+                              height: grow ? 6 : 4,
+                              width: width,
+                              decoration: BoxDecoration(
+                                // White at a fifth, not a theme fill: the track
+                                // has to be visible over a bright frame and a
+                                // dark one.
+                                color: Colors.white.withValues(alpha: .22),
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                            ),
+                          ],
+                        ),
+                        // chapter boundaries — the same tick marks a "chapters"
+                        // thumb strip would show, minus the thumbnails
+                        for (final c in widget.chapters.skip(1))
+                          Positioned(
+                            left: frac(c.startSeconds * 1000) * width - .5,
+                            child: Container(
+                              width: 1,
+                              height: 8,
+                              color: Colors.white.withValues(alpha: .55),
+                            ),
+                          ),
+                        // sponsor segments, drawn on the track
+                        for (final s in widget.segments)
+                          Positioned(
+                            left: frac((s.startSeconds * 1000).round()) * width,
+                            child: Container(
+                              height: 3,
+                              width: ((s.endSeconds - s.startSeconds) *
+                                          1000 /
+                                          total)
+                                      .clamp(0.0, 1.0) *
+                                  width,
+                              color: sponsorColor(
+                                s.category,
+                              ).withValues(alpha: .85),
+                            ),
+                          ),
+                        // buffered-independent played portion
+                        FractionallySizedBox(
+                          widthFactor: frac(widget.position.inMilliseconds),
+                          child: AnimatedContainer(
+                            duration: OrinMotion.fast,
+                            curve: OrinMotion.out,
+                            height: grow ? 6 : 4,
+                            decoration: BoxDecoration(
+                              gradient: OrinColor.brandGradient,
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                          ),
+                        ),
+                        // knob
+                        Align(
+                          alignment: Alignment(
+                            frac(widget.position.inMilliseconds) * 2 - 1,
+                            0,
+                          ),
+                          child: AnimatedContainer(
+                            duration: OrinMotion.fast,
+                            curve: OrinMotion.out,
+                            width: grow ? 15 : 13,
+                            height: grow ? 15 : 13,
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              shape: BoxShape.circle,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: .45),
+                                  blurRadius: 8,
+                                  spreadRadius: -1,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        // where a click would land
+                        if (hoverFrac != null)
+                          Positioned(
+                            left: hoverFrac * width - .75,
+                            top: 0,
+                            bottom: 0,
+                            child: Container(
+                              width: 1.5,
+                              color: Colors.white.withValues(alpha: .75),
+                            ),
+                          ),
+                        if (hoverFrac != null && hoverAt != null)
+                          Positioned(
+                            left: cardLeft,
+                            bottom: 26,
+                            child: IgnorePointer(
+                              child: _ScrubPreview(
+                                width: cardWidth,
+                                image: widget.previewImage,
+                                label: widget.clock(hoverAt),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Row(
+              children: [
+                // A live stream's "duration" is the DVR window, which is not a
+                // length anyone wants to read: the LIVE badge replaces both
+                // numbers instead of showing 0:00 / 2:00:00 and looking broken.
+                if (!widget.isLive) ...[
+                  Text(
+                    widget.clock(widget.position),
+                    style: OrinType.numeric.copyWith(
+                      fontSize: 11.5,
+                      color: Colors.white.withValues(alpha: .92),
+                    ),
+                  ),
+                  Text(
+                    '  /  ${widget.clock(duration)}',
+                    style: OrinType.numeric.copyWith(
+                      fontSize: 11.5,
+                      color: Colors.white.withValues(alpha: .55),
+                    ),
+                  ),
+                ],
+                if (widget.isLive)
+                  _LiveBadge(
+                    behind: widget.duration - widget.position,
+                  ),
+                // Buffer health: only worth saying when it is running thin.
+                // "8 s ahead" on a fast link is noise; "2 s ahead" on a train is
+                // the reason the picture is about to stop.
+                if (bufferHealthLabel(
+                      widget.bufferAhead,
+                      slow: NetworkStatus.instance.slow,
+                    ) !=
+                    null)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 10),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        OrinIcon(
+                          OrinIcons.shield,
+                          size: 10,
+                          color: OrinColor.brand1.withValues(alpha: .9),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          bufferHealthLabel(
+                            widget.bufferAhead,
+                            slow: NetworkStatus.instance.slow,
+                          )!,
+                          style: OrinType.numeric.copyWith(
+                            fontSize: 10,
+                            color: Colors.white.withValues(alpha: .72),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                const Spacer(),
+                if (widget.sleepRemaining != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 10),
+                    child: Row(
+                      children: [
+                        OrinIcon(
+                          OrinIcons.sleep,
+                          size: 11,
+                          color: OrinColor.brand1,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          widget.clock(widget.sleepRemaining!),
+                          style: OrinType.numeric.copyWith(
+                            fontSize: 10,
+                            color: OrinColor.brand1,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (widget.segments.isNotEmpty)
+                  Row(
+                    children: [
+                      OrinIcon(
+                        OrinIcons.shield,
+                        size: 11,
+                        color: Colors.white.withValues(alpha: .8),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${widget.segments.length} segments hidden',
+                        style: OrinType.caption.copyWith(
+                          fontSize: 10.5,
+                          color: Colors.white.withValues(alpha: .8),
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The card that follows the pointer along the seek bar.
+///
+/// A poster frame with the second under it, dark enough to read at a glance and
+/// pointer-transparent so it cannot eat the click that was meant for the track.
+class _ScrubPreview extends StatelessWidget {
+  const _ScrubPreview({
+    required this.width,
+    required this.image,
+    required this.label,
+  });
+
+  final double width;
+  final String image;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: width,
+      decoration: BoxDecoration(
+        color: const Color(0xE6101012),
+        borderRadius: BorderRadius.circular(OrinRadius.sm),
+        border: Border.all(color: Colors.white.withValues(alpha: .18)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: .45),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AspectRatio(
+            aspectRatio: 16 / 9,
+            child: image.isEmpty
+                ? const ColoredBox(color: Color(0xFF1B1B1F))
+                : Image.network(
+                    image,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) =>
+                        const ColoredBox(color: Color(0xFF1B1B1F)),
+                  ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: OrinType.numeric.copyWith(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: Colors.white.withValues(alpha: .94),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A round, always-legible control for the picture itself.
+///
+/// The chrome buttons are icon-only and inherit the app's ink; on top of a video
+/// that is white-on-white half the time. These carry their own dark disc and a
+/// white glyph, so they read on any frame, in either theme.
+class _PlayerRoundButton extends StatefulWidget {
+  const _PlayerRoundButton({
+    required this.onTap,
+    this.icon,
+    this.glyph,
+    this.tooltip,
+    this.size = 20,
+    this.emphasis = false,
+  }) : assert(icon != null || glyph != null, 'one glyph, please');
+
+  final VoidCallback onTap;
+  final String? icon;
+  final IconData? glyph;
+  final String? tooltip;
+  final double size;
+
+  /// The play/pause button: filled, because it is the one you reach for.
+  final bool emphasis;
+
+  @override
+  State<_PlayerRoundButton> createState() => _PlayerRoundButtonState();
+}
+
+class _PlayerRoundButtonState extends State<_PlayerRoundButton> {
+  bool _hover = false;
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final diameter = widget.size + (widget.emphasis ? 20 : 16);
+    final ink = widget.emphasis ? Colors.black : Colors.white;
+    final shape = widget.glyph != null
+        ? Icon(widget.glyph, size: widget.size, color: ink)
+        : OrinIcon(widget.icon!, size: widget.size, color: ink);
+
+    final button = Semantics(
+      button: true,
+      label: widget.tooltip,
+      child: Tooltip(
+        message: widget.tooltip ?? '',
+        waitDuration: const Duration(milliseconds: 400),
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() {
+            _hover = false;
+            _down = false;
+          }),
+          // Tab reaches these now, and Enter/Space activates them: the player
+          // controls were pointer-only, which is a WCAG 2.1.1 failure. See
+          // `OrinFocusRing`.
+          child: OrinFocusRing(
+            onActivate: widget.onTap,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (_) => setState(() => _down = true),
+              onTapCancel: () => setState(() => _down = false),
+              onTapUp: (_) => setState(() => _down = false),
+              onTap: widget.onTap,
+              child: AnimatedScale(
+                duration: OrinMotion.fast,
+                curve: OrinMotion.out,
+                scale: _down ? .92 : (_hover ? 1.04 : 1),
+                child: AnimatedContainer(
+                  duration: OrinMotion.fast,
+                  curve: OrinMotion.out,
+                  width: diameter,
+                  height: diameter,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: widget.emphasis
+                        ? Colors.white.withValues(alpha: _hover ? 1 : .92)
+                        : Colors.black.withValues(alpha: _hover ? .56 : .38),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: _hover ? .34 : .18),
+                    ),
+                  ),
+                  // The glyph cross-fades instead of swapping: play -> pause is
+                  // the change people look at, and it used to happen between two
+                  // frames.
+                  child: AnimatedSwitcher(
+                    duration: OrinMotion.fast,
+                    child: KeyedSubtree(
+                      key: ValueKey('${widget.icon}-${widget.glyph}'),
+                      child: shape,
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         ),
-        const SizedBox(width: OrinSpace.x2),
-      ],
+      ),
+    );
+    return button;
+  }
+}
+
+/// The description's copy button.
+///
+/// Small on purpose: the description is read far more often than it is copied,
+/// so this sits at the end of the block as a 28 dp glyph rather than another
+/// pill competing with Share and Save above.
+class _CopyDescriptionButton extends StatelessWidget {
+  const _CopyDescriptionButton({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Copy description',
+      child: GestureDetector(
+        onTap: text.isEmpty
+            ? null
+            : () {
+                Clipboard.setData(ClipboardData(text: text));
+                showOrinToast(context, 'Description copied');
+              },
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox(
+          width: 28,
+          height: 28,
+          child: Center(
+            child: OrinIcon(
+              OrinIcons.copy,
+              size: 14,
+              color: OrinColor.ink3,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -2564,35 +3807,206 @@ class _Pill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: OrinGlass(
-        tier: OrinGlassTier.sm,
-        radius: OrinRadius.pill,
-        sweep: false,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-        child: Row(
-          // Without this the pill takes the whole line: a Row defaults to
-          // MainAxisSize.max, which was invisible while these lived in a
-          // horizontally scrolling Row and became a column of full-width bars the
-          // moment they moved into a Wrap.
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            OrinIcon(
-              icon,
-              size: 15,
-              color: active ? OrinColor.brand1 : null,
+    return OrinFocusRing(
+      onActivate: onTap,
+      shape: BoxShape.rectangle,
+      borderRadius: BorderRadius.circular(OrinRadius.pill),
+      child: GestureDetector(
+        onTap: onTap,
+        child: OrinGlass(
+          tier: OrinGlassTier.sm,
+          radius: OrinRadius.pill,
+          sweep: false,
+          // An "on" pill is filled, not merely tinted. The mono accent's brand is
+          // #F7F7F7 and its ink is #F7F4F8 — a tinted label is invisible in the
+          // default theme, so a like that had been recorded still looked like a
+          // dead button.
+          fill: active ? OrinColor.brandGradient : null,
+          // Height, not vertical padding: see OrinSize.actionPill — the Download
+          // pill next to this one carries a 20 dp progress ring, and padding is
+          // what made the two neighbours disagree by two pixels.
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: SizedBox(
+            height: OrinSize.actionPill,
+            child: Row(
+              // Without this the pill takes the whole line: a Row defaults to
+              // MainAxisSize.max, which was invisible while these lived in a
+              // horizontally scrolling Row and became a column of full-width bars the
+              // moment they moved into a Wrap.
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                OrinIcon(
+                  icon,
+                  size: 15,
+                  color: active ? OrinColor.onBrand : null,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: OrinType.caption.copyWith(
+                    color: active ? OrinColor.onBrand : null,
+                    fontWeight: active ? FontWeight.w600 : null,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: OrinType.caption.copyWith(
-                color: active ? OrinColor.brand1 : null,
-              ),
-            ),
-          ],
+          ),
         ),
       ),
+    );
+  }
+}
+
+/// The live indicator and the way back to the edge.
+///
+/// A live stream is not a video with a duration you can trust: the end keeps
+/// moving. So the chrome shows "LIVE" instead of elapsed/total, and — only when
+/// you are actually behind the edge — a button that jumps there. Behind by less
+/// than the manifest refresh interval is not "behind", it is normal playback.
+class _LiveBadge extends StatelessWidget {
+  const _LiveBadge({required this.behind}) : onGoLive = null;
+
+  final Duration behind;
+  final Future<void> Function()? onGoLive;
+
+  @override
+  Widget build(BuildContext context) {
+    // Same rule as the engine's: 20 s of normal manifest jitter is not "behind".
+    final isBehind = behind > kLiveEdgeThreshold;
+    return Row(
+      children: [
+        Container(
+          margin: const EdgeInsets.only(left: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          decoration: BoxDecoration(
+            color: OrinColor.danger,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Text(
+            'LIVE',
+            style: OrinType.caption.copyWith(
+              fontSize: 9,
+              letterSpacing: .8,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+            ),
+          ),
+        ),
+        if (isBehind && onGoLive != null)
+          GestureDetector(
+            onTap: onGoLive,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 10),
+              child: Row(
+                children: [
+                  OrinIcon(OrinIcons.next, size: 11, color: OrinColor.brand1),
+                  const SizedBox(width: 3),
+                  Text(
+                    'Go live',
+                    style: OrinType.caption.copyWith(
+                      fontSize: 10,
+                      color: OrinColor.brand1,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// A player menu, positioned in page coordinates.
+class _OpenMenu {
+  const _OpenMenu({
+    required this.card,
+    required this.left,
+    required this.bottom,
+  });
+
+  final Widget card;
+  final double left;
+
+  /// Distance from the bottom of the player: the card is anchored by its bottom
+  /// edge so it grows upwards, away from the control bar that opened it.
+  final double bottom;
+}
+
+/// Paints an [_OpenMenu]: the card, a transparent tap-catcher behind it, and
+/// Escape to dismiss.
+///
+/// Not a scrim: the video keeps playing at full brightness behind the card.
+class _PlayerMenuLayer extends StatefulWidget {
+  const _PlayerMenuLayer({required this.menu, required this.onDismiss});
+
+  final _OpenMenu menu;
+  final VoidCallback onDismiss;
+
+  @override
+  State<_PlayerMenuLayer> createState() => _PlayerMenuLayerState();
+}
+
+class _PlayerMenuLayerState extends State<_PlayerMenuLayer> {
+  /// Flipped one frame after the card appears: AnimatedSlide/AnimatedOpacity
+  /// animate to their target, and once they land on 1 Flutter stops paying for
+  /// a saveLayer over the video.
+  bool _shown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _shown = true);
+    });
+    // Escape closes it. A hardware handler rather than a Focus/Shortcuts pair:
+    // the card never asks for focus, so nothing can steal the space bar from the
+    // player while a menu is open.
+    HardwareKeyboard.instance.addHandler(_onKey);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onKey);
+    super.dispose();
+  }
+
+  bool _onKey(KeyEvent event) {
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape) {
+      widget.onDismiss();
+      return true;
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onDismiss,
+          ),
+        ),
+        Positioned(
+          left: widget.menu.left,
+          bottom: widget.menu.bottom,
+          child: AnimatedSlide(
+            duration: OrinMotion.base,
+            curve: OrinMotion.out,
+            offset: _shown ? Offset.zero : const Offset(0, .04),
+            child: AnimatedOpacity(
+              duration: OrinMotion.base,
+              curve: OrinMotion.out,
+              opacity: _shown ? 1 : 0,
+              child: widget.menu.card,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

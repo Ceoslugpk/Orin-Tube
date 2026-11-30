@@ -56,6 +56,11 @@ String pickThumbnail(Object? node, {bool largest = true}) {
       .whereType<Map>()
       .map((t) => t['url'] as String? ?? '')
       .where((u) => u.isNotEmpty)
+      // YouTube's "no avatar" placeholder. It is a real URL and it downloads
+      // fine, which is exactly the problem: painting it puts a generic blue
+      // person where a channel logo belongs. An unknown logo is better than a
+      // wrong one, so this counts as *no* thumbnail.
+      .where((u) => !u.contains('/a/default-user'))
       .toList();
   if (urls.isEmpty) return '';
   return largest ? urls.last : urls.first;

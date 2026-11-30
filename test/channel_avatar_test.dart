@@ -28,8 +28,7 @@ void main() {
     test('a search row carries the channel logo', () async {
       final page = await client().search('test');
       expect(page.items, isNotEmpty);
-      expect(
-          page.items.first.channelAvatar, 'https://example.com/avatar-88.jpg');
+      expect(page.items.first.channelAvatar, 'https://example.com/avatar-88.jpg');
       expect(page.items.first.channelId, 'UCtestchannel0000000000');
     });
 
@@ -73,8 +72,7 @@ void main() {
         'https://example.com/avatar-88.jpg',
       );
       // …and by name, for the surfaces that only ever knew the name.
-      expect(ChannelLogos.of('', 'Test Channel'),
-          'https://example.com/avatar-88.jpg');
+      expect(ChannelLogos.of('', 'Test Channel'), 'https://example.com/avatar-88.jpg');
     });
 
     test('a row from RSS or history resolves through the cache', () {
@@ -203,18 +201,13 @@ void main() {
           },
         },
       });
-      final info =
-          await core.InnertubeClient(transport: transport).channel('UClive');
+      final info = await core.InnertubeClient(transport: transport)
+          .channel('UClive');
       expect(info.avatar, isEmpty);
-      expect(
-        core.pickThumbnail({
-          'thumbnails': [
-            {'url': 'https://x/a/default-user=s100'},
-            {'url': 'https://x/real=s88'},
-          ],
-        }),
-        'https://x/real=s88',
-      );
+      expect(core.pickThumbnail({'thumbnails': [
+        {'url': 'https://x/a/default-user=s100'},
+        {'url': 'https://x/real=s88'},
+      ],}), 'https://x/real=s88',);
     });
   });
 }

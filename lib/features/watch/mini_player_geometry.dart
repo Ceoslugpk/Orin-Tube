@@ -1,149 +1,178 @@
-/// The mini player's arithmetic: where it starts, how small it may get, where a
-/// thrown card lands, and what happens when the window shrinks under it.
+/// Where the mini player may sit, how big it may be, and where it snaps to.
 ///
-/// All of it is a pure function of the window size and a rectangle, because
-/// every one of these rules is a bug waiting to happen: a card that starts
-/// under the tab bar, a card dragged off the right edge and lost, a resize that
-/// leaves it half outside, a grip that changes the aspect ratio. None of those
-/// need a video to reproduce — they need two numbers and a comparison, which is
-/// what this file is.
+/// All of it is pure arithmetic on rectangles so the rules can be tested without
+/// a window, a video or a mouse — the three things that make a floating panel's
+/// placement the easiest part of a player to get subtly wrong.
+///
+/// The card is always 16:9 and always *fully* inside the window: a floating
+/// player that can be dragged half off-screen, or under the tab bar, has to be
+/// rescued by the user, and nobody drags a player back to safety twice.
 library;
 
-import 'dart:math' as math;
+import 'dart:ui' show Offset, Rect, Size;
 
-import 'package:material_ui/material_ui.dart' show Offset, Rect, Size;
+/// The smallest card worth calling a player: the transport pill needs 3 × 34 dp
+/// plus the close and expand buttons, and below ~220 the title is a single
+/// letter.
+const double miniMinWidth = 220;
 
-/// The width a floating card gets the first time it appears.
-const double miniDefaultWidth = 400;
+/// Big enough to watch, small enough to still be "mini". Beyond this it should
+/// be the watch page.
+const double miniMaxWidth = 520;
 
-/// The smallest card worth having: at 240 dp the picture is still 135 dp tall
-/// and the title line has room for a dozen characters.
-const double miniMinWidth = 240;
+/// The default, and the size a fresh install starts at.
+const double miniDefaultWidth = 340;
 
-/// The largest: beyond this a floating card is a window pretending not to be
-/// one, and it starts covering the thing you were reading.
-const double miniMaxWidth = 560;
-
-/// The gap between the card and the edges of whatever it floats over.
+/// Gap between the card and the window edge, both when snapping and when
+/// clamping. Also the gap used when a hands-off snap meets the tab bar.
 const double miniMargin = 16;
 
-/// How far a released card may be from a corner and still land in it.
-///
-/// A threshold, not a magnet: past this distance the card stays exactly where
-/// it was dropped, because a card that always snaps to a corner cannot be put
-/// in the middle of the screen next to what it is playing.
-const double miniSnapDistance = 80;
-
-/// The title strip below the picture: title, channel, clock, controls.
-///
-/// Measured, not invented: 6 dp above the title, two text lines, then the 26 dp
-/// transport row and its 4 dp of padding. It used to be 44, which was where the
-/// strip *started* — a card sized from that number overflowed by 26 dp, and the
-/// only reason nobody saw it is that the card used to be as tall as its contents
-/// instead of exactly as tall as its geometry.
-const double miniCaptionHeight = 76;
-
-/// The card's height for a given width: the picture's 16:9 plus the strip.
+/// The card is 16:9 down to the picture, and the caption block under it adds a
+/// fixed amount. Sizing by width alone keeps the aspect locked: the height is
+/// always [miniHeightFor].
 double miniHeightFor(double width) => width * 9 / 16 + miniCaptionHeight;
 
-/// A width forced into the legal range.
-double clampMiniWidth(double width) =>
-    width.clamp(miniMinWidth, miniMaxWidth).toDouble();
+/// The title + progress strip under the picture, and the padding around them.
+const double miniCaptionHeight = 58;
 
-/// Whether a width is one a card may be set to.
+/// How close to a corner or an edge counts as "put it there". Release further
+/// away than this and the card stays where it was dropped.
+const double miniSnapDistance = 64;
+
+/// True when [width] is a legal card width.
 bool miniWidthAllowed(double width) =>
     width >= miniMinWidth && width <= miniMaxWidth;
 
-/// Where the card first appears: bottom-right, a margin in from both edges,
-/// clear of [bottomInset] (a mobile tab bar, a taskbar, a player bar).
-Rect miniDefaultRect(Size window, {double bottomInset = 0}) {
-  final usableWidth = math.max(0.0, window.width - miniMargin * 2);
-  // A window narrower than the default card still gets a legal one: narrow
-  // first, then let `clampMiniRect` be the last word.
-  final width = math.min(miniDefaultWidth, usableWidth);
-  final height = miniHeightFor(width);
-  final left = math.max(miniMargin, window.width - miniMargin - width);
-  final top = math.max(
-    miniMargin,
-    window.height - bottomInset - miniMargin - height,
-  );
-  return Rect.fromLTWH(left, top, width, height);
-}
+/// A width pulled back into the legal range.
+double clampMiniWidth(double width) =>
+    width.clamp(miniMinWidth, miniMaxWidth).toDouble();
 
-/// A rectangle pulled back inside [window] without changing its size, unless
-/// the window itself is smaller than the card.
-Rect clampMiniRect(Rect rect, Size window) {
-  var width = rect.width;
-  var height = rect.height;
-  if (width > window.width) {
-    width = window.width;
-    height = miniHeightFor(width);
-  }
-  if (height > window.height) height = window.height;
-  final left =
-      rect.left.clamp(0.0, math.max(0.0, window.width - width)).toDouble();
-  final top =
-      rect.top.clamp(0.0, math.max(0.0, window.height - height)).toDouble();
-  return Rect.fromLTWH(left, top, width, height);
-}
-
-/// Where a released card settles: in the nearest corner if it was let go close
-/// enough to it, otherwise exactly where it was dropped — and always inside the
-/// window.
-Offset snapMiniOffset(Rect rect, Size window) {
-  final maxLeft = math.max(0.0, window.width - rect.width - miniMargin);
-  final maxTop = math.max(0.0, window.height - rect.height - miniMargin);
-
-  var dx = rect.left;
-  if ((dx - miniMargin).abs() <= miniSnapDistance) {
-    dx = miniMargin;
-  } else if ((dx - maxLeft).abs() <= miniSnapDistance) {
-    dx = maxLeft;
-  }
-
-  var dy = rect.top;
-  if ((dy - miniMargin).abs() <= miniSnapDistance) {
-    dy = miniMargin;
-  } else if ((dy - maxTop).abs() <= miniSnapDistance) {
-    dy = maxTop;
-  }
-
-  return Offset(
-    dx.clamp(0.0, maxLeft).toDouble(),
-    dy.clamp(0.0, maxTop).toDouble(),
-  );
-}
-
-/// A resize from the bottom-left grip: [dx] is how far the grip travelled
-/// (negative grows the card), the top-right corner stays where it is, and the
-/// aspect ratio never changes.
+/// The rect a card of [width] should have when it has no remembered position:
+/// bottom-right, inside the margin, above [bottomInset].
 ///
-/// Keeping one corner fixed is what makes a resize feel like a resize rather
-/// than a slide: the thing you are watching does not wander off while you make
-/// it bigger.
-Rect resizeMiniRect(Rect start, double dx, Size window) {
-  final right = start.right;
-  final top = start.top;
-  var width = clampMiniWidth(start.width - dx);
-  // The anchor is the right edge, so the card cannot grow past the left edge.
-  width = math.min(width, math.max(right, miniMinWidth));
+/// [bottomInset] is the tab bar on a phone layout: the card sits above it rather
+/// than on top of it, because a floating player covering the primary navigation
+/// is a floating player that makes the app unusable.
+Rect miniDefaultRect(Size window, {double bottomInset = 0}) {
+  final width = clampMiniWidth(
+    window.width < miniDefaultWidth + miniMargin * 2
+        ? window.width - miniMargin * 2
+        : miniDefaultWidth,
+  );
   final height = miniHeightFor(width);
-  return Rect.fromLTWH(right - width, top, width, height);
+  return Rect.fromLTWH(
+    window.width - width - miniMargin,
+    window.height - height - miniMargin - bottomInset,
+    width,
+    height,
+  );
 }
 
-/// The card as it was left, or the default corner when the remembered
-/// rectangle is a sentinel (`-1, -1, 0` means "never placed") or has been
-/// dragged off a smaller display.
+/// [r] moved so that it is fully inside the window, keeping its size.
+///
+/// A window that shrinks must not leave the card half outside it, and a card
+/// that is wider than the window (a very narrow phone) shrinks to fit — the one
+/// case where the size is not preserved, because it has to be.
+Rect clampMiniRect(Rect r, Size window, {double bottomInset = 0}) {
+  final maxWidth = (window.width - miniMargin * 2)
+      .clamp(miniMinWidth, miniMaxWidth)
+      .toDouble();
+  var width = r.width.clamp(miniMinWidth, maxWidth).toDouble();
+  if (window.width - miniMargin * 2 < miniMinWidth) {
+    // Window narrower than the smallest card: fit it, margins and all.
+    width = window.width - miniMargin;
+  }
+  final height = miniHeightFor(width);
+  final left = r.left.clamp(
+    miniMargin,
+    (window.width - width - miniMargin).clamp(miniMargin, double.infinity),
+  );
+  final bottomLimit = window.height - bottomInset - miniMargin;
+  final top = r.top.clamp(
+    miniMargin,
+    (bottomLimit - height).clamp(miniMargin, double.infinity),
+  );
+  return Rect.fromLTWH(left, top, width, height);
+}
+
+/// Where a dropped card should land.
+///
+/// Two kinds of snap, both with [miniMargin]:
+///
+/// * a **corner**, when the card is released near one — the usual desktop case,
+///   and the one that keeps it out of the way;
+/// * an **edge**, when it is released near one but not near a corner, so it
+///   lines up with the side it was thrown at instead of flying to a corner it
+///   was not aimed at.
+///
+/// A release more than [miniSnapDistance] from both stays exactly where it was
+/// dropped: snapping everything to a corner makes the middle of the screen
+/// unreachable, which is where a card you are actually watching belongs.
+Offset snapMiniOffset(
+  Rect r,
+  Size window, {
+  double bottomInset = 0,
+  double snapDistance = miniSnapDistance,
+}) {
+  final clamped = clampMiniRect(r, window, bottomInset: bottomInset);
+  final bottomLimit = window.height - bottomInset - miniMargin;
+  final leftGap = clamped.left;
+  final rightGap = window.width - clamped.right;
+  final topGap = clamped.top;
+  final bottomGap = bottomLimit - clamped.bottom;
+
+  final nearLeft = leftGap <= snapDistance;
+  final nearRight = rightGap <= snapDistance;
+  final nearTop = topGap <= snapDistance;
+  final nearBottom = bottomGap <= snapDistance;
+
+  var left = clamped.left;
+  var top = clamped.top;
+  if (nearLeft) left = miniMargin;
+  if (nearRight) left = window.width - clamped.width - miniMargin;
+  if (nearTop) top = miniMargin;
+  if (nearBottom) top = bottomLimit - clamped.height;
+
+  return Offset(left, top);
+}
+
+/// The card resized by dragging the grip at [dx] pixels.
+///
+/// Width only: the aspect is locked, so a drag that changes the width changes
+/// the height with it, and the [miniMinWidth]/[miniMaxWidth] limits are applied
+/// before the card is pushed back inside the window. The grip is on the
+/// bottom-left, so dragging left makes the card *bigger* — hence the negative
+/// sign on [dx].
+Rect resizeMiniRect(
+  Rect r,
+  double dx,
+  Size window, {
+  double bottomInset = 0,
+}) {
+  final width = clampMiniWidth(r.width - dx);
+  final height = miniHeightFor(width);
+  // The corner opposite the grip stays put: the top-right of the card.
+  final next = Rect.fromLTWH(r.right - width, r.top, width, height);
+  return clampMiniRect(next, window, bottomInset: bottomInset);
+}
+
+/// A remembered rect, or the default when nothing was remembered.
+///
+/// A remembered width is honoured only if it is still legal: a card saved on a
+/// 4K monitor must not come back 1200 px wide on a laptop.
 Rect miniRestoredRect(
   Size window, {
   required double left,
   required double top,
   required double width,
+  double bottomInset = 0,
 }) {
-  if (left < 0 || top < 0 || width <= 0) return miniDefaultRect(window);
-  final w = clampMiniWidth(width);
+  if (left < 0 || top < 0 || !miniWidthAllowed(width)) {
+    return miniDefaultRect(window, bottomInset: bottomInset);
+  }
   return clampMiniRect(
-    Rect.fromLTWH(left, top, w, miniHeightFor(w)),
+    Rect.fromLTWH(left, top, width, miniHeightFor(width)),
     window,
+    bottomInset: bottomInset,
   );
 }

@@ -34,10 +34,8 @@ void main() {
 
     test('a link the app makes is a link the app can open', () {
       // Share produces these; parse must read them back, timecode included.
-      expect(
-        watchUrl('dQw4w9WgXcQ'),
-        'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-      );
+      expect(watchUrl('dQw4w9WgXcQ'),
+          'https://www.youtube.com/watch?v=dQw4w9WgXcQ',);
       final timed = watchUrl('dQw4w9WgXcQ', at: const Duration(seconds: 95));
       expect(timed, endsWith('&t=95'));
       final link = watch(timed);
@@ -165,8 +163,7 @@ void main() {
     test('ignores flags and skips to the first real link', () {
       expect(
         launchLinkFrom(
-          ['--enable-software-rendering', '-v', 'orintube://channel/UC123'],
-        ),
+            ['--enable-software-rendering', '-v', 'orintube://channel/UC123'],),
         'orintube://channel/UC123',
       );
     });

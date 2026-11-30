@@ -11,24 +11,24 @@ import '../../data/player_surface.dart';
 import '../../data/stream_policy.dart';
 import '../../data/library_backup.dart';
 import '../../data/models.dart';
-import '../../data/browser_cookies.dart';
 import '../../data/download_locations.dart';
 import '../../data/session.dart';
-import '../../data/playback_host.dart';
-import '../../data/player_engine.dart';
 import '../../data/app_icon.dart';
 import '../../data/feed_filters.dart';
 import '../../data/subscription_import.dart';
+import '../../data/subscription_alerts.dart';
+import '../../data/autostart.dart';
 import '../../data/frame_stats.dart';
 import '../../app/window_chrome.dart' show chromeSummary;
 import '../home/feed_filter_sheet.dart';
 import '../../data/updates.dart';
 import 'groups_page.dart';
-import '../../design/orin_glass.dart';
 import '../../design/orin_icon.dart';
 import '../../design/orin_icons.dart';
 import '../../design/tokens.dart';
 import 'diagnostics_page.dart';
+import 'network_actions.dart';
+import '../../design/orin_overlays.dart';
 
 /// Settings. Everything here is local: there is no account to manage, and the
 /// only switches that matter are the ones that change what leaves the device.
@@ -40,7 +40,38 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  /// Which section of Settings is open. 'Appearance' first: it is what people
+  /// change most, and it is the one that proves the theme works.
+  String _section = 'Appearance';
+
+  static const _sectionNames = <String>[
+    'Appearance',
+    'Playback',
+    'Downloads',
+    'Feed',
+    'Privacy',
+    'About',
+  ];
+
+  static String _sectionIcon(String name) => switch (name) {
+        'Appearance' => OrinIcons.palette,
+        'Playback' => OrinIcons.play,
+        'Downloads' => OrinIcons.download,
+        'Feed' => OrinIcons.home,
+        'Privacy' => OrinIcons.shield,
+        _ => OrinIcons.info,
+      };
+
   OrinSettings get _s => Session.library.settings;
+
+  /// What "Stored files" says, computed once.
+  ///
+  /// It used to be a recursive directory listing *inside build* — on every
+  /// rebuild of the page, and there is a rebuild per frame of a theme
+  /// cross-fade. On a folder with a few hundred downloads that is a syscall
+  /// storm every 16 ms. The bytes are already recorded on each queue entry, so
+  /// the number is a sum over memory, refreshed off the UI thread on demand.
+  String _storage = '';
 
   /// Result of the last manual update check; null before the first one.
   String? _updateStatus;
@@ -74,18 +105,17 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _update(OrinSettings next) {
-    final before = Session.library.settings;
     Session.library.updateSettings(next);
-    // A setting that has a live effect is applied to the running player too:
-    // toggling stable volume here and hearing nothing change until the next
-    // video would read as a switch that does not work.
-    if (before.stableVolume != next.stableVolume) {
-      final engine = PlaybackHost.instance.engine;
-      if (engine != null) {
-        unawaited(engine.setStableVolume(next.stableVolume));
-      }
-    }
     setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _storage = _storageSummary();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refreshStorage();
+    });
   }
 
   @override
@@ -133,34 +163,176 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
             ),
-            // Groups are collected first and laid out afterwards: one column
-            // on a phone, two on a desktop window, and a readable measure either
-            // way. Stretched full width at 1400 px, a settings row put its title
-            // and its control a foot apart.
+            // Groups are laid out lazily, one row of the list at a time.
+            //
+            // Everything used to be built up front inside a single
+            // SliverToBoxAdapter: fifteen panels, roughly two hundred rows, all
+            // laid out even when they were five screens below the fold — and
+            // again for every frame of a theme cross-fade, because the palette
+            // is read at build time. That is what "switching theme is laggy"
+            // and "settings took a few seconds" were. A SliverList builds what
+            // is on screen and nothing else.
+            // Section switcher. Six named sections beat one fifteen-group
+            // scroll: you can see the shape of Settings in one line, and the
+            // thing you came for is one tap away instead of four screens down.
             SliverToBoxAdapter(
-              child: LayoutBuilder(
-                builder: (context, box) {
-                  final groups = <Widget>[
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: OrinSpace.x3),
+                child: SizedBox(
+                  height: 44,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: OrinSpace.x4,
+                    ),
+                    children: [
+                      for (final name in _sectionNames) ...[
+                        GestureDetector(
+                          onTap: () => setState(() => _section = name),
+                          child: AnimatedContainer(
+                            duration: OrinMotion.fast,
+                            curve: OrinMotion.out,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              borderRadius:
+                                  BorderRadius.circular(OrinRadius.pill),
+                              gradient: name == _section
+                                  ? OrinColor.brandGradient
+                                  : null,
+                              color:
+                                  name == _section ? null : OrinColor.fillSoft,
+                              border: Border.all(
+                                color: name == _section
+                                    ? Colors.transparent
+                                    : OrinColor.glassEdge,
+                              ),
+                              boxShadow: name == _section
+                                  ? OrinShadow.glow(.35)
+                                  : null,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                OrinIcon(
+                                  _sectionIcon(name),
+                                  size: 14,
+                                  color: name == _section
+                                      ? OrinColor.onBrand
+                                      : OrinColor.ink3,
+                                ),
+                                const SizedBox(width: 7),
+                                Text(
+                                  name,
+                                  style: OrinType.caption.copyWith(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: name == _section
+                                        ? OrinColor.onBrand
+                                        : OrinColor.ink2,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: OrinSpace.x2),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            SliverLayoutBuilder(
+              builder: (context, box) {
+                // Sections, in the order a person changes things: what it
+                // looks like, how it plays, how it downloads, what it shows
+                // you, what it remembers, and what it is. Fifteen groups in
+                // one column was a scroll, not a settings page.
+                final sectionGroups = <String, List<Widget>>{
+                  'Appearance': [
                     _group('Appearance', [
                       _appearance(theme),
+                      // The reminder's own switch. "Never show me this again"
+                      // writes the same flag, so this is the way back if someone
+                      // dismissed it by accident.
+                      _toggle(
+                        'Show the reminder at startup',
+                        'A short notice about music and about whose choice the '
+                            'content is, shown once each time the app opens. '
+                            'Turning it off here is the same as pressing “Never '
+                            'show me this again” in the notice itself; turning '
+                            'it back on brings it back at the next launch.',
+                        _s.showReminder,
+                        (v) {
+                          _update(_s.copyWith(showReminder: v));
+                          if (v) {
+                            showOrinToast(
+                              this.context,
+                              'The reminder is back at the next launch',
+                            );
+                          }
+                        },
+                      ),
+                      _toggle(
+                        'Fullscreen when the phone turns',
+                        'Turning the phone sideways goes fullscreen and turning '
+                            'it back leaves, without touching the picture. Off by '
+                            'default: plenty of people hold a phone sideways to '
+                            'read a feed, and nobody wants the player to grab the '
+                            'screen because they rolled over in bed.',
+                        _s.autoFullscreen,
+                        (v) => _update(_s.copyWith(autoFullscreen: v)),
+                      ),
+                      _toggle(
+                        'Pinch on the picture',
+                        'Two fingers on the player: pinch out to go fullscreen, '
+                            'pinch in to drop to the mini player. Off by default '
+                            'on a desktop, where a trackpad pinch belongs to the '
+                            'window and not to the video.',
+                        _s.pinchGestures,
+                        (v) => _update(_s.copyWith(pinchGestures: v)),
+                      ),
+                      _toggle(
+                        'Reduce motion',
+                        'Drops sliding, zooming and scaling effects across the '
+                            'app and cross-fades between pages instead. Fades and '
+                            'state feedback stay, because they tell you what just '
+                            'happened. The desktop environment has its own switch '
+                            'too; either one is enough.',
+                        _s.reduceMotion,
+                        (v) => _update(_s.copyWith(reduceMotion: v)),
+                      ),
+                      _toggle(
+                        'Collapse the sidebar automatically',
+                        'The nav rail folds to 76 dp of icons when the window is '
+                            'narrower than 1080 dp and opens again when there is '
+                            'room. Ctrl+B or the chevron at the foot of the rail '
+                            'takes over as soon as you set it by hand.',
+                        _s.sidebarAuto,
+                        (v) => _update(_s.copyWith(sidebarAuto: v)),
+                      ),
+                      _toggle(
+                        'Collapsed sidebar',
+                        'Desktop only: the nav rail opens as 76 dp of icons instead '
+                            'of 232 dp with labels. Set by hand, so it stays put '
+                            'whatever the window width. Ctrl+B toggles it any time.',
+                        _s.sidebarCollapsed,
+                        (v) => _update(
+                          _s.copyWith(sidebarCollapsed: v, sidebarAuto: false),
+                        ),
+                      ),
                       _AppIconRow(
                         value: _s.appIcon,
                         onPick: (id) async {
                           _update(_s.copyWith(appIcon: id));
-                          final messenger = ScaffoldMessenger.of(context);
                           final ok = await AppIcon.set(id);
-                          if (!mounted) return;
-                          if (!ok) {
-                            messenger.showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'The launcher did not accept that icon. It usually '
-                                  'takes one refresh of the home screen.',
-                                ),
-                                behavior: SnackBarBehavior.floating,
-                              ),
-                            );
-                          }
+                          if (!mounted || ok) return;
+                          showOrinToast(
+                            this.context,
+                            'The launcher did not accept that icon. It usually '
+                            'takes one refresh of the home screen.',
+                          );
                         },
                       ),
                     ]),
@@ -175,6 +347,52 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                       ),
                     ]),
+                    _group('System', [
+                      _toggle(
+                        'Start when I log in',
+                        _startOnLoginSummary(),
+                        _s.startOnLogin,
+                        (v) async {
+                          final ok = await setStartOnLogin(
+                            v,
+                            exec: autostartExec(),
+                          );
+                          if (!context.mounted) return;
+                          if (!ok && v) {
+                            // No autostart directory (or not Linux): say so
+                            // rather than leaving a switch that lies.
+                            showOrinToast(
+                              context,
+                              'This desktop has no autostart folder',
+                            );
+                            return;
+                          }
+                          Session.library.updateSettings(
+                            _s.copyWith(startOnLogin: v),
+                          );
+                          setState(() {});
+                          showOrinToast(
+                            context,
+                            v
+                                ? 'Orin Tube will start when you log in'
+                                : 'Orin Tube will not start on its own',
+                          );
+                        },
+                        swatch: OrinColor.brand1,
+                      ),
+                      _row(
+                        'Open youtube.com links here',
+                        'Registered for youtube.com, youtu.be and orintube:// links, '
+                            'so a link from anywhere opens in this app.',
+                        trailing: OrinIcon(
+                          OrinIcons.check,
+                          size: 16,
+                          color: OrinColor.brand1,
+                        ),
+                      ),
+                    ]),
+                  ],
+                  'Playback': [
                     _group('Playback', [
                       _list(
                         'Video quality',
@@ -230,6 +448,20 @@ class _SettingsPageState extends State<SettingsPage> {
                         value: _s.resizeMode,
                         options: resizeModeChoices,
                         onPick: (v) => _update(_s.copyWith(resizeMode: v)),
+                      ),
+                      _list(
+                        'Video output',
+                        'How the decoder hands each frame to the window. Software '
+                            'always draws but costs a little CPU; Hardware is faster '
+                            'and shows a flat colour instead of the picture on some '
+                            'Linux drivers. Auto picks Software on Linux.',
+                        value: _s.videoOutput,
+                        options: const [
+                          ('auto', 'Auto'),
+                          ('software', 'Software'),
+                          ('hardware', 'Hardware'),
+                        ],
+                        onPick: (v) => _update(_s.copyWith(videoOutput: v)),
                       ),
                       _list(
                         'Fullscreen orientation',
@@ -306,41 +538,6 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                       ),
                       _toggle(
-                        'Stable volume',
-                        audioLevelingAvailable
-                            ? 'Even out loud and quiet passages, so a whisper '
-                                'and an explosion sit at the same level.'
-                            : 'Even out loud and quiet passages, so a whisper '
-                                'and an explosion sit at the same level. '
-                                'Desktop only: the phone build of libmpv '
-                                'ships without audio filters.',
-                        _s.stableVolume,
-                        (v) => _update(_s.copyWith(stableVolume: v)),
-                      ),
-                      _toggle(
-                        'Ambient mode',
-                        'Tint the space around the player with a soft halo while '
-                            'it plays. Costs a little battery; off by default.',
-                        _s.ambientMode,
-                        (v) => _update(_s.copyWith(ambientMode: v)),
-                      ),
-                      _toggle(
-                        'Mobile data limit',
-                        'Cap quality at 480p when the connection is metered, '
-                            'whatever the ceiling above says. Never raises a '
-                            'lower ceiling.',
-                        _s.mobileDataLimit,
-                        (v) => _update(_s.copyWith(mobileDataLimit: v)),
-                      ),
-                      _toggle(
-                        'Playback in feeds',
-                        'Play a muted preview of the card under the pointer in '
-                            'the feed. Off by default: it downloads video nobody '
-                            'asked for.',
-                        _s.playbackInFeeds,
-                        (v) => _update(_s.copyWith(playbackInFeeds: v)),
-                      ),
-                      _toggle(
                         'Audio only',
                         'Drop the video track and keep playing audio.',
                         _s.audioOnly,
@@ -375,10 +572,17 @@ class _SettingsPageState extends State<SettingsPage> {
                         'A sample of what the size looks like.',
                         trailing: Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
+                            horizontal: 10,
+                            vertical: 5,
                           ),
-                          color: OrinColor.bg1,
+                          decoration: BoxDecoration(
+                            // Captions only ever sit on video, so the sample is
+                            // the player plate in every theme — not the page.
+                            // Painting it on `bg1` made it white-on-white in
+                            // light mode.
+                            color: OrinColor.plate,
+                            borderRadius: BorderRadius.circular(OrinRadius.xs),
+                          ),
                           child: Text(
                             'Like this',
                             style: OrinType.caption.copyWith(
@@ -431,7 +635,9 @@ class _SettingsPageState extends State<SettingsPage> {
                     _group('Community data', [
                       _toggle(
                         'DeArrow titles & thumbnails',
-                        'Replaces clickbait titles with community-submitted ones.',
+                        'Replaces the title and poster on the watch page with a '
+                            'voted community submission (sponsor.ajay.app). The '
+                            'original title stays in the badge tooltip.',
                         _s.useDeArrow,
                         (v) => _update(_s.copyWith(useDeArrow: v)),
                       ),
@@ -443,10 +649,8 @@ class _SettingsPageState extends State<SettingsPage> {
                         (v) => _update(_s.copyWith(showDislikes: v)),
                       ),
                     ]),
-                    // The bot wall is the one thing that stops playback outright and
-                    // that the ladder cannot beat, so the page has to say where the fix
-                    // goes. Without this row a user reads "sign in" in the error and has
-                    // nowhere to sign in to.
+                  ],
+                  'Downloads': [
                     _group('Network', [
                       _row(
                         'YouTube session',
@@ -527,9 +731,10 @@ class _SettingsPageState extends State<SettingsPage> {
                       ),
                       _row(
                         'Folder',
-                        '${DownloadLocations.display(Session.api.downloadRoot.path)}'
-                            '\nDownloads land here — the same folder your browser uses by '
-                            'default. Change it to keep videos on another disk.',
+                        '${DownloadLocations.display(Session.api.downloadFolder.path)}'
+                            '\nEvery download goes into this one "Orin Tube" folder — no '
+                            'folder per channel. Change the parent folder to keep videos '
+                            'on another disk.',
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -557,7 +762,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       ),
                       _row(
                         'Stored files',
-                        _storageSummary(),
+                        _storage,
                         trailing: const SizedBox(),
                       ),
                       _list(
@@ -605,51 +810,8 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                       ),
                     ]),
-                    _group('Frame timing', [
-                      _FrameTimingRow(),
-                    ]),
-                    _group('About', [
-                      _row(
-                        'Orin Tube ${Updates.version}',
-                        _updateStatus ??
-                            'Built from source. Nothing is uploaded anywhere unless you '
-                                'ask it to.',
-                        trailing: GestureDetector(
-                          onTap: _checkingUpdate ? null : _checkForUpdates,
-                          child: Text(
-                            _checkingUpdate ? 'Checking…' : 'Check for updates',
-                            style: OrinType.caption.copyWith(
-                              color: _checkingUpdate
-                                  ? OrinColor.ink3
-                                  : OrinColor.brand1,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ]),
-                    _group('Diagnostics', [
-                      _row(
-                        'Self-test & logs',
-                        'Checks the data folder, network, extractor, CDN and the player '
-                            'itself, and keeps the last errors. Copy the report if '
-                            'something fails.',
-                        trailing: GestureDetector(
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => const DiagnosticsPage(),
-                            ),
-                          ),
-                          child: Text(
-                            'Open',
-                            style: OrinType.caption.copyWith(
-                              color: OrinColor.brand1,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ]),
+                  ],
+                  'Feed': [
                     _group('Feed', [
                       _row(
                         'Feed filters',
@@ -661,6 +823,72 @@ class _SettingsPageState extends State<SettingsPage> {
                           },
                           child: Text(
                             'Filter',
+                            style: OrinType.caption.copyWith(
+                              color: OrinColor.brand1,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ]),
+                    _group('Notifications', [
+                      _toggle(
+                        'New upload alerts',
+                        'A notification when a channel you follow posts something. '
+                            'Per-channel switches live on the channel page, and quiet '
+                            'hours keep it out of your evening.',
+                        _s.alertOnNewUploads,
+                        (v) {
+                          Session.library.updateSettings(
+                            _s.copyWith(alertOnNewUploads: v),
+                          );
+                          setState(() {});
+                          showOrinToast(
+                            context,
+                            v
+                                ? 'Alerts on — checked every ten minutes'
+                                : 'Alerts off',
+                          );
+                        },
+                      ),
+                      _row(
+                        'Quiet hours',
+                        _quietSummary(),
+                        trailing: GestureDetector(
+                          onTap: () async {
+                            await _pickQuietHours();
+                            if (mounted) setState(() {});
+                          },
+                          child: Text(
+                            'Set',
+                            style: OrinType.caption.copyWith(
+                              color: OrinColor.brand1,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                      _row(
+                        'Send a test notification',
+                        'Checks that this desktop actually shows one — the toast '
+                            'inside the app is separate from the system one.',
+                        trailing: GestureDetector(
+                          onTap: () async {
+                            await UploadAlertService.systemNotify(
+                              UploadAlert(
+                                channelId: '',
+                                channelName: 'Orin Tube',
+                                videoId: '',
+                                title: 'Notifications are working.',
+                                published: DateTime.now(),
+                              ),
+                            );
+                            if (context.mounted) {
+                              showOrinToast(context, 'Test notification sent');
+                            }
+                          },
+                          child: Text(
+                            'Test',
                             style: OrinType.caption.copyWith(
                               color: OrinColor.brand1,
                               fontWeight: FontWeight.w600,
@@ -726,6 +954,8 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                       ),
                     ]),
+                  ],
+                  'Privacy': [
                     _group('History', [
                       _toggle(
                         'Keep watch history',
@@ -837,47 +1067,106 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                       ),
                     ]),
-                  ];
+                  ],
+                  'About': [
+                    _group('Frame timing', [
+                      _FrameTimingRow(),
+                    ]),
+                    _group('Diagnostics', [
+                      _row(
+                        'Self-test & logs',
+                        'Checks the data folder, network, extractor, CDN and the player '
+                            'itself, and keeps the last errors. Copy the report if '
+                            'something fails.',
+                        trailing: GestureDetector(
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const DiagnosticsPage(),
+                            ),
+                          ),
+                          child: Text(
+                            'Open',
+                            style: OrinType.caption.copyWith(
+                              color: OrinColor.brand1,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ]),
+                    _group('About', [
+                      _row(
+                        'Orin Tube ${Updates.label}',
+                        _updateStatus ??
+                            'Built from source. Nothing is uploaded anywhere unless you '
+                                'ask it to.',
+                        trailing: GestureDetector(
+                          onTap: _checkingUpdate ? null : _checkForUpdates,
+                          child: Text(
+                            _checkingUpdate ? 'Checking…' : 'Check for updates',
+                            style: OrinType.caption.copyWith(
+                              color: _checkingUpdate
+                                  ? OrinColor.ink3
+                                  : OrinColor.brand1,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ]),
+                  ],
+                };
 
-                  if (box.maxWidth < 1040) {
-                    return Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 760),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: groups,
-                        ),
-                      ),
-                    );
-                  }
+                // The selected section, or the first one if the stored name
+                // no longer exists (a rename must not leave a blank page).
+                final names = sectionGroups.keys.toList();
+                final section =
+                    names.contains(_section) ? _section : names.first;
+                final groups = sectionGroups[section]!;
+                final wide = box.crossAxisExtent >= 1040;
 
-                  // Two columns, dealt alternately, so the order a person reads
-                  // is still the order the list is in.
-                  final left = <Widget>[];
-                  final right = <Widget>[];
-                  for (var n = 0; n < groups.length; n++) {
-                    (n.isEven ? left : right).add(groups[n]);
-                  }
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: left,
+                // One column on a phone, two on a desktop window, and a
+                // readable measure either way. Stretched full width at
+                // 1400 px, a settings row put its title and its control a
+                // foot apart.
+                if (!wide) {
+                  return SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 0),
+                    sliver: SliverList.builder(
+                      itemCount: groups.length,
+                      itemBuilder: (context, i) => Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 760),
+                          child: groups[i],
                         ),
                       ),
-                      const SizedBox(width: OrinSpace.x4),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: right,
-                        ),
-                      ),
-                    ],
+                    ),
                   );
-                },
-              ),
+                }
+
+                // Two columns, dealt alternately, so the order a person reads
+                // is still the order the list is in — and each *row* of the
+                // pair is still built on demand.
+                final rows = (groups.length / 2).ceil();
+                Widget at(int i) =>
+                    i < groups.length ? groups[i] : const SizedBox.shrink();
+                return SliverPadding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: OrinSpace.x2,
+                  ),
+                  sliver: SliverList.builder(
+                    itemCount: rows,
+                    itemBuilder: (context, i) => Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: at(i * 2)),
+                        const SizedBox(width: OrinSpace.x4),
+                        Expanded(child: at(i * 2 + 1)),
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
             SliverToBoxAdapter(
               child: Padding(
@@ -885,7 +1174,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 child: Column(
                   children: [
                     Text(
-                      'Orin Tube 0.1.0 — GPL-3.0',
+                      'Orin Tube ${Updates.label} — GPL-3.0',
                       style: OrinType.caption.copyWith(fontSize: 11),
                     ),
                     const SizedBox(height: 6),
@@ -914,128 +1203,75 @@ class _SettingsPageState extends State<SettingsPage> {
   /// The list is built from what is actually on disk, so a machine with no
   /// browser shows one honest line instead of an empty picker.
   Future<void> _importCookies() async {
-    final importer = BrowserCookies();
-    final profiles = importer.detect();
-    if (!mounted) return;
-    if (profiles.isEmpty) {
-      final path = Session.api.cookiePathsTried.isEmpty
-          ? '${Session.dataDir}/cookies.txt'
-          : Session.api.cookiePathsTried.first;
-      _snack('No browser cookie store found. You can still drop a cookies.txt '
-          'at $path');
-      return;
-    }
-    final picked = await showModalBottomSheet<CookieProfile>(
-      context: context,
-      backgroundColor: OrinColor.bg1,
-      barrierColor: OrinColor.scrim,
-      builder: (sheet) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(OrinSpace.x4),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Import YouTube cookies',
-                style: OrinType.title.copyWith(fontSize: 17),
-              ),
-              const SizedBox(height: OrinSpace.x2),
-              Text(
-                'Read from the browser profile you are signed in with. Orin '
-                'keeps only the YouTube and Google session cookies, in a '
-                'cookies.txt inside its own data folder.',
-                style: OrinType.caption.copyWith(height: 1.4),
-              ),
-              const SizedBox(height: OrinSpace.x3),
-              for (final p in profiles)
-                GestureDetector(
-                  onTap: () => Navigator.of(sheet).pop(p),
-                  behavior: HitTestBehavior.opaque,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Row(
-                      children: [
-                        OrinIcon(
-                          p.firefox ? OrinIcons.orbit : OrinIcons.shield,
-                          size: 16,
-                          color: OrinColor.brand1,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            p.label,
-                            style: OrinType.body.copyWith(fontSize: 13.5),
-                          ),
-                        ),
-                        OrinIcon(
-                          OrinIcons.chevR,
-                          size: 14,
-                          color: OrinColor.ink3,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (picked == null || !mounted) return;
-
-    final password = picked.firefox
-        ? ''
-        : BrowserCookies.keyringPassword(
-            switch (picked.browser) {
-              'Chrome' => 'chrome',
-              'Brave' => 'brave-browser',
-              'Edge' => 'microsoft-edge',
-              'Vivaldi' => 'vivaldi',
-              _ => 'chromium',
-            },
-          );
-    final jar = importer.import(picked, keyringPassword: password);
-    if (!mounted) return;
-    if (jar == null) {
-      _snack('Could not read cookies from ${picked.label}. Firefox works best; '
-          'Chromium stores using v20 encryption cannot be read.');
-      return;
-    }
-    importer.write(jar, Session.dataDir);
-    Session.api.reloadCookies(dataDir: Session.dataDir);
+    final result = await NetworkActions.importFromBrowser(context);
     if (!mounted) return;
     setState(() {});
-    _snack(
-      jar.signedIn
-          ? 'Imported ${jar.cookies.length} cookies — signed in. Bot-checked '
-              'videos should play now; press Try again on any that failed.'
-          : 'Imported ${jar.cookies.length} cookies, but no YouTube sign-in '
-              'cookie was among them. Sign in to YouTube in that browser first.',
+    _snack(result.message);
+  }
+
+  /// One implementation, shared with the account popover in the header.
+  String _cookieSummary() => NetworkActions.summary();
+
+  /// The exact path to save the file at — the first place Orin looks.
+  String _cookiePath() =>
+      'Save an exported cookies.txt here: ${NetworkActions.path()}';
+
+  /// What the quiet-hours row says.
+  String _quietSummary() {
+    final s = Session.library.settings;
+    if (s.dndStartHour < 0 || s.dndEndHour < 0) {
+      return 'Alerts any hour. Set a window and they wait until it is over.';
+    }
+    String hh(int v) => '${v.toString().padLeft(2, '0')}:00';
+    final wrapping = s.dndStartHour > s.dndEndHour;
+    return 'Quiet ${hh(s.dndStartHour)} → ${hh(s.dndEndHour)}'
+        '${wrapping ? ' (overnight)' : ''}. Alerts raised inside it are held, '
+        'not queued: a video you were told about at 3 a.m. is not news at 8.';
+  }
+
+  /// Two hour pickers, and an Off. Deliberately coarse: minutes would need a
+  /// time picker for a feature that wants "in the evening", not "21:37".
+  Future<void> _pickQuietHours() async {
+    final s = Session.library.settings;
+    final start = await showOrinSheet<int>(
+      context: context,
+      maxWidth: 420,
+      builder: (ctx) => _HourSheet(
+        title: 'Quiet hours start',
+        selected: s.dndStartHour,
+        allowOff: true,
+      ),
+    );
+    if (start == null || !mounted) return;
+    if (start < 0) {
+      Session.library.updateSettings(
+        s.copyWith(dndStartHour: -1, dndEndHour: -1),
+      );
+      return;
+    }
+    final end = await showOrinSheet<int>(
+      context: context,
+      maxWidth: 420,
+      builder: (ctx) => _HourSheet(
+        title: 'Quiet hours end',
+        selected: s.dndEndHour < 0 ? 7 : s.dndEndHour,
+      ),
+    );
+    if (end == null || !mounted) return;
+    Session.library.updateSettings(
+      s.copyWith(dndStartHour: start, dndEndHour: end),
     );
   }
 
-  /// What the session state is, in one line, plus what to do about it.
-  String _cookieSummary() {
-    final jar = Session.api.cookies;
-    if (jar == null) {
-      return 'Signed out. Videos YouTube bot-checks will not play — this is the '
-          'fix for that, and it needs a cookies.txt file.';
+  String _startOnLoginSummary() {
+    if (!Platform.isLinux) {
+      return 'Linux desktops only for now — the entry lives in '
+          '~/.config/autostart.';
     }
-    if (!jar.signedIn) {
-      return 'A cookie file is loaded (${jar.cookies.length} cookies) but it has '
-          'no sign-in cookie, so YouTube still sees an anonymous request.';
-    }
-    return 'Signed in as a session YouTube will not bot-check '
-        '(${jar.cookies.length} cookies). Expires when the browser session does: '
-        'export again if videos start failing.';
-  }
-
-  /// The exact path to save the file at — the first place Orin looks.
-  String _cookiePath() {
-    final tried = Session.api.cookiePathsTried;
-    final path = tried.isEmpty ? '${Session.dataDir}/cookies.txt' : tried.first;
-    return 'Save an exported cookies.txt here: $path';
+    return Session.library.settings.startOnLogin
+        ? 'Writes a desktop entry in ~/.config/autostart, so Orin Tube is open '
+            'when the desktop is.'
+        : 'Off. Nothing is installed until you ask for it.';
   }
 
   String _feedSummary() {
@@ -1081,15 +1317,24 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
             ),
-            OrinGlass(
-              tier: OrinGlassTier.sm,
-              radius: OrinRadius.md,
-              sweep: false,
-              padding: const EdgeInsets.symmetric(
-                horizontal: OrinSpace.x3,
-                vertical: 4,
+            // A plain panel, not glass. The backdrop here is a flat page: the
+            // blur behind a 12 % white film costs a BackdropFilter per group
+            // (fifteen of them) and shows nothing. Measured: 59 ms of every
+            // frame went into rebuilding this page during a theme cross-fade.
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: OrinColor.bg1,
+                borderRadius: BorderRadius.circular(OrinRadius.md),
+                border: Border.all(color: OrinColor.glassEdge),
+                boxShadow: OrinShadow.glass,
               ),
-              child: Column(children: children),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: OrinSpace.x3,
+                  vertical: 4,
+                ),
+                child: Column(children: children),
+              ),
             ),
           ],
         ),
@@ -1100,10 +1345,8 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _exportLibrary() async {
     final json = LibraryBackup.encode(Session.library);
     final summary = LibraryBackup.summarise(json);
-    await showModalBottomSheet(
+    await showOrinSheet(
       context: context,
-      backgroundColor: OrinColor.bg1,
-      barrierColor: OrinColor.scrim,
       isScrollControlled: true,
       builder: (sheetContext) => SafeArea(
         child: Padding(
@@ -1182,10 +1425,8 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _importLibrary() async {
     final controller = TextEditingController();
     var mode = 'merge';
-    await showModalBottomSheet(
+    await showOrinSheet(
       context: context,
-      backgroundColor: OrinColor.bg1,
-      barrierColor: OrinColor.scrim,
       isScrollControlled: true,
       builder: (sheetContext) => StatefulBuilder(
         builder: (sheetContext, setSheetState) => Padding(
@@ -1303,10 +1544,8 @@ class _SettingsPageState extends State<SettingsPage> {
     ];
     final csv = exportYoutubeCsv(channels);
     final json = exportNewPipeJson(channels);
-    showModalBottomSheet<void>(
+    showOrinSheet<void>(
       context: context,
-      backgroundColor: OrinColor.bg1,
-      barrierColor: OrinColor.scrim,
       builder: (sheet) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1360,10 +1599,8 @@ class _SettingsPageState extends State<SettingsPage> {
   void _importSubscriptions() {
     final controller = TextEditingController();
     var busy = false;
-    showModalBottomSheet<void>(
+    showOrinSheet<void>(
       context: context,
-      backgroundColor: OrinColor.bg1,
-      barrierColor: OrinColor.scrim,
       isScrollControlled: true,
       builder: (sheetContext) => StatefulBuilder(
         builder: (sheetContext, setSheetState) => Padding(
@@ -1462,18 +1699,8 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _snack(String message) {
-    ScaffoldMessenger.maybeOf(context)
-      ?..clearSnackBars()
-      ..showSnackBar(
-        SnackBar(
-          backgroundColor: OrinColor.bg2,
-          behavior: SnackBarBehavior.floating,
-          content: Text(
-            message,
-            style: OrinType.caption.copyWith(color: OrinColor.ink),
-          ),
-        ),
-      );
+    if (!mounted) return;
+    showOrinToast(context, message);
   }
 
   // ──────────────────────────────────────────────────────────── storage ────
@@ -1481,19 +1708,14 @@ class _SettingsPageState extends State<SettingsPage> {
   /// Sizes are read from disk, not from the download records: a file the user
   /// deleted in a file manager should shrink this number.
   String _storageSummary() {
-    final root = Session.api.downloadRoot;
+    final downloads = Session.library.downloads;
     var bytes = 0;
     var files = 0;
-    try {
-      if (root.existsSync()) {
-        for (final f in root.listSync(recursive: true)) {
-          if (f is File) {
-            files++;
-            bytes += f.lengthSync().toInt();
-          }
-        }
-      }
-    } catch (_) {}
+    for (final d in downloads) {
+      if (d.state != 'done') continue;
+      files++;
+      bytes += d.totalBytes > 0 ? d.totalBytes : d.receivedBytes;
+    }
     final mb = bytes / (1024 * 1024);
     final size = mb >= 1024
         ? '${(mb / 1024).toStringAsFixed(2)} GB'
@@ -1502,65 +1724,67 @@ class _SettingsPageState extends State<SettingsPage> {
         'video and audio kept side by side, played in sync, never re-encoded';
   }
 
+  /// Recomputes the summary once, after the first frame, so opening Settings
+  /// never blocks on the disk.
+  void _refreshStorage() {
+    final next = _storageSummary();
+    if (next != _storage) setState(() => _storage = next);
+  }
+
   /// Asks for a folder path. A text field rather than a native picker: the app
   /// has no file-picker plugin, and a typed path is honest about what it needs.
   Future<void> _changeDownloadFolder() async {
     final controller = TextEditingController(text: _s.downloadDir);
-    final result = await showDialog<String>(
+    final systemHint = DownloadLocations.display(
+      DownloadLocations.systemDir() ?? '~/Downloads',
+    );
+    final result = await showOrinDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: OrinColor.bg1,
-        title: Text('Downloads folder', style: OrinType.title),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Leave empty to use the system Downloads folder. `~` is expanded '
-              'to your home directory.',
-              style: OrinType.caption.copyWith(fontSize: 11.5, height: 1.4),
+      builder: (context) => OrinDialogFrame(
+        title: 'Downloads folder',
+        message: 'Leave empty to use the system Downloads folder. `~` is '
+            'expanded to your home directory.',
+        body: TextField(
+          controller: controller,
+          autofocus: true,
+          style: OrinType.body.copyWith(fontSize: 13),
+          cursorColor: OrinColor.brand1,
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: systemHint,
+            hintStyle: OrinType.body.copyWith(
+              fontSize: 12.5,
+              color: OrinColor.ink3,
             ),
-            const SizedBox(height: OrinSpace.x3),
-            TextField(
-              controller: controller,
-              autofocus: true,
-              style: OrinType.caption.copyWith(fontSize: 12),
-              decoration: InputDecoration(
-                hintText: DownloadLocations.display(
-                  DownloadLocations.systemDir() ?? '~/Downloads',
-                ),
-                hintStyle: OrinType.caption.copyWith(
-                  fontSize: 12,
-                  color: OrinColor.ink3,
-                ),
-              ),
+            filled: true,
+            fillColor: OrinColor.fillSoft,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: OrinSpace.x3,
+              vertical: 12,
             ),
-          ],
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(OrinRadius.sm),
+              borderSide: BorderSide(color: OrinColor.glassEdge),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(OrinRadius.sm),
+              borderSide: BorderSide(color: OrinColor.glassEdge),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(OrinRadius.sm),
+              borderSide: BorderSide(color: OrinColor.brand1),
+            ),
+          ),
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(
-              'Cancel',
-              style: OrinType.caption.copyWith(color: OrinColor.ink2),
-            ),
+          OrinDialogAction(
+            label: 'Use system folder',
+            onTap: () => Navigator.of(context).pop(''),
           ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(''),
-            child: Text(
-              'Use system folder',
-              style: OrinType.caption.copyWith(color: OrinColor.brand1),
-            ),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(controller.text),
-            child: Text(
-              'Save',
-              style: OrinType.caption.copyWith(
-                color: OrinColor.brand1,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
+          OrinDialogAction(
+            label: 'Save',
+            primary: true,
+            onTap: () => Navigator.of(context).pop(controller.text),
           ),
         ],
       ),
@@ -1573,11 +1797,17 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _openStorage() {
-    final root = Session.api.downloadRoot;
-    showModalBottomSheet(
+    // Opening this panel is the moment someone looks at the folder, so the old
+    // per-channel folders are folded in first; the summary below then shows the
+    // one folder that exists.
+    unawaited(
+      Session.api.consolidateChannelFolders().then((_) {
+        if (mounted) setState(() {});
+      }),
+    );
+    final root = Session.api.downloadFolder;
+    showOrinSheet(
       context: context,
-      backgroundColor: OrinColor.bg1,
-      barrierColor: OrinColor.scrim,
       builder: (context) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(OrinSpace.x5),
@@ -1609,9 +1839,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     onTap: () {
                       Clipboard.setData(ClipboardData(text: root.path));
                       Navigator.of(context).maybePop();
-                      ScaffoldMessenger.maybeOf(this.context)?.showSnackBar(
-                        const SnackBar(content: Text('Path copied')),
-                      );
+                      showOrinToast(this.context, 'Path copied');
                     },
                     child: Container(
                       padding: const EdgeInsets.symmetric(
@@ -1652,14 +1880,12 @@ class _SettingsPageState extends State<SettingsPage> {
           _segment(theme),
           const SizedBox(height: OrinSpace.x1),
           Text(
-            theme.mode == OrinThemeMode.night
-                ? 'Night is the default: true black — on an OLED panel those '
-                    'pixels are simply off, and the aurora drops to a whisper.'
-                : theme.mode == OrinThemeMode.light
-                    ? 'Light is a warm paper white with the glass turned down, so the '
-                        'aurora stays a hint rather than a haze.'
-                    : 'Dark is the default: a deep violet-ink canvas that lets the '
-                        'glass hold its depth.',
+            theme.mode == OrinThemeMode.light
+                ? 'Light is a warm paper white with the glass turned down, so the '
+                    'aurora stays a hint rather than a haze.'
+                : 'Dark is the default: a deep ink canvas that lets the glass hold '
+                    'its depth. There are two modes, not three — a third "night" '
+                    'setting asked you to choose between two blacks.',
             style: OrinType.caption.copyWith(fontSize: 10.5, height: 1.4),
           ),
           const SizedBox(height: OrinSpace.x4),
@@ -1709,7 +1935,7 @@ class _SettingsPageState extends State<SettingsPage> {
         padding: const EdgeInsets.all(4),
         child: Row(
           children: [
-            for (final m in OrinThemeMode.values)
+            for (final m in OrinThemeMode.choices)
               Expanded(
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
@@ -1793,7 +2019,16 @@ class _SettingsPageState extends State<SettingsPage> {
                   : null,
             ),
             child: selected
-                ? Icon(Icons.check_rounded, size: 18, color: OrinColor.onBrand)
+                // The check sits on the *raw* accent stop, not on the darkened
+                // light-mode brand ramp, so its colour is chosen from the stop's
+                // own luminance — white on lime is not a tick, it is a rumour.
+                ? Icon(
+                    Icons.check_rounded,
+                    size: 18,
+                    color: a.stops.first.computeLuminance() > .45
+                        ? const Color(0xFF121016)
+                        : Colors.white,
+                  )
                 : null,
           ),
           const SizedBox(height: 4),
@@ -2192,6 +2427,74 @@ class _Row extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           trailing,
+        ],
+      ),
+    );
+  }
+}
+
+/// A column of hours, 0–23, with an Off row at the top.
+///
+/// Coarse on purpose: quiet hours want "in the evening", and a full time picker
+/// for a notification preference is a dialog nobody finishes.
+class _HourSheet extends StatelessWidget {
+  const _HourSheet({
+    required this.title,
+    required this.selected,
+    this.allowOff = false,
+  });
+
+  final String title;
+  final int selected;
+  final bool allowOff;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(OrinSpace.x4),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(title, style: OrinType.headline),
+          const SizedBox(height: OrinSpace.x3),
+          SizedBox(
+            height: 320,
+            child: ListView(
+              children: [
+                if (allowOff)
+                  ListTile(
+                    title: Text(
+                      'Off — no quiet hours',
+                      style: OrinType.body.copyWith(fontSize: 13),
+                    ),
+                    trailing: selected < 0
+                        ? OrinIcon(
+                            OrinIcons.check,
+                            size: 16,
+                            color: OrinColor.brand1,
+                          )
+                        : null,
+                    onTap: () => Navigator.of(context).pop(-1),
+                  ),
+                for (var h = 0; h < 24; h++)
+                  ListTile(
+                    title: Text(
+                      '${h.toString().padLeft(2, '0')}:00',
+                      style: OrinType.body.copyWith(fontSize: 13),
+                    ),
+                    trailing: h == selected
+                        ? OrinIcon(
+                            OrinIcons.check,
+                            size: 16,
+                            color: OrinColor.brand1,
+                          )
+                        : null,
+                    onTap: () => Navigator.of(context).pop(h),
+                  ),
+              ],
+            ),
+          ),
         ],
       ),
     );

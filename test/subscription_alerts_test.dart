@@ -191,8 +191,7 @@ void main() {
       expect(s.ledger.toJson()['c1'], containsAll(['v1', 'v2', 'v3']));
     });
 
-    test('an upload that appears later is announced, with its channel',
-        () async {
+    test('an upload that appears later is announced, with its channel', () async {
       feeds['c1'] = [_upload('v1')];
       final s = service();
       await run(s);

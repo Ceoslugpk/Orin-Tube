@@ -82,22 +82,22 @@ void main() {
   }) {
     final dir = tmp;
     return DownloadQueue(
-      guard: guard,
-      library: library,
-      resolve: (id) async {
-        resolved?.add(id);
-        return fakeInfo(id);
-      },
-      fetch: fetch ??
-          (info, height, onProgress, isCancelled, {audioQuality = ''}) async {
-            onProgress(50, 100);
-            final v = File('${dir.path}/${info.videoId}.webm');
-            final a = File('${dir.path}/${info.videoId}.m4a');
-            await v.writeAsString('video');
-            await a.writeAsString('audio');
-            onProgress(100, 100);
-            return (v, a);
-          },
+        guard: guard,
+        library: library,
+        resolve: (id) async {
+          resolved?.add(id);
+          return fakeInfo(id);
+        },
+        fetch: fetch ??
+            (info, height, onProgress, isCancelled, {audioQuality = ''}) async {
+              onProgress(50, 100);
+              final v = File('${dir.path}/${info.videoId}.webm');
+              final a = File('${dir.path}/${info.videoId}.m4a');
+              await v.writeAsString('video');
+              await a.writeAsString('audio');
+              onProgress(100, 100);
+              return (v, a);
+            },
     );
   }
 
@@ -166,19 +166,13 @@ void main() {
 
   test('a failing transfer is marked failed, not dropped', () async {
     final queue = build(
-      fetch: (
-        info,
-        height,
-        onProgress,
-        isCancelled, {
-        audioQuality = '',
-      }) async {
+      fetch: (info, height, onProgress, isCancelled,
+          {audioQuality = '',}) async {
         throw const SocketException('no route');
       },
     );
     queue.add(fakeVideo('ccccccccccc'));
-    await until(() =>
-        library.downloads.isNotEmpty &&
+    await until(() => library.downloads.isNotEmpty &&
         library.downloads.single.state == 'failed');
 
     final entry = library.downloads.single;
@@ -190,13 +184,8 @@ void main() {
     final dir = tmp;
     var attempt = 0;
     final queue = build(
-      fetch: (
-        info,
-        height,
-        onProgress,
-        isCancelled, {
-        audioQuality = '',
-      }) async {
+      fetch: (info, height, onProgress, isCancelled,
+          {audioQuality = '',}) async {
         attempt++;
         if (attempt == 1) throw StateError('transient');
         final v = File('${dir.path}/${info.videoId}.webm');
@@ -207,8 +196,7 @@ void main() {
       },
     );
     queue.add(fakeVideo('ddddddddddd'));
-    await until(() =>
-        library.downloads.isNotEmpty &&
+    await until(() => library.downloads.isNotEmpty &&
         library.downloads.single.state == 'failed');
     expect(library.downloads.single.state, 'failed');
 
@@ -223,13 +211,8 @@ void main() {
     final dir = tmp;
     final gate = Completer<void>();
     final queue = build(
-      fetch: (
-        info,
-        height,
-        onProgress,
-        isCancelled, {
-        audioQuality = '',
-      }) async {
+      fetch: (info, height, onProgress, isCancelled,
+          {audioQuality = '',}) async {
         final v = File('${dir.path}/${info.videoId}.webm');
         final a = File('${dir.path}/${info.videoId}.m4a');
         await v.writeAsString('v');
@@ -258,13 +241,8 @@ void main() {
     final dir = tmp;
     var fetched = 0;
     final queue = build(
-      fetch: (
-        info,
-        height,
-        onProgress,
-        isCancelled, {
-        audioQuality = '',
-      }) async {
+      fetch: (info, height, onProgress, isCancelled,
+          {audioQuality = '',}) async {
         fetched++;
         final v = File('${dir.path}/${info.videoId}.webm');
         final a = File('${dir.path}/${info.videoId}.m4a');
@@ -292,14 +270,13 @@ void main() {
     final queue = build();
     queue.add(fakeVideo('hhhhhhhhhhh'));
     await until(
-      () => library.downloads.isNotEmpty && library.downloads.first.isDone,
-    );
+        () => library.downloads.isNotEmpty && library.downloads.first.isDone,);
     queue.add(fakeVideo('hhhhhhhhhhh'));
     // Poll for the state that matters rather than counting event-loop turns: on
     // a cold machine the re-download had not finished after ten turns and the
     // test read `running` — a flake that says nothing about the queue.
-    await until(
-        () => library.downloads.length == 1 && library.downloads.single.isDone);
+    await until(() => library.downloads.length == 1 &&
+        library.downloads.single.isDone);
     expect(library.downloads.length, 1);
     expect(library.downloads.single.state, 'done');
   });
@@ -309,8 +286,7 @@ void main() {
     final queue = build();
     queue.add(fakeVideo('iiiiiiiiiii'));
     await until(
-      () => library.downloads.isNotEmpty && library.downloads.single.isDone,
-    );
+        () => library.downloads.isNotEmpty && library.downloads.single.isDone,);
     await library.save();
 
     final reloaded = Library(File('${dir.path}/library.json'));
@@ -319,18 +295,12 @@ void main() {
     expect(reloaded.downloads.single.videoId, 'iiiiiiiiiii');
   });
 
-  test('pausing mid-transfer re-queues the item instead of failing it',
-      () async {
+  test('pausing mid-transfer re-queues the item instead of failing it', () async {
     final dir = tmp;
     var runs = 0;
     final queue = build(
-      fetch: (
-        info,
-        height,
-        onProgress,
-        isCancelled, {
-        audioQuality = '',
-      }) async {
+      fetch: (info, height, onProgress, isCancelled,
+          {audioQuality = '',}) async {
         runs++;
         final v = File('${dir.path}/${info.videoId}.webm');
         final a = File('${dir.path}/${info.videoId}.m4a');
@@ -373,13 +343,8 @@ void main() {
     final part = File('${dir.path}/realtitle.webm.part');
     await part.writeAsString('half');
     final queue = build(
-      fetch: (
-        info,
-        height,
-        onProgress,
-        isCancelled, {
-        audioQuality = '',
-      }) async {
+      fetch: (info, height, onProgress, isCancelled,
+          {audioQuality = '',}) async {
         while (!isCancelled()) {
           await Future<void>.delayed(const Duration(milliseconds: 5));
         }
@@ -415,13 +380,8 @@ void main() {
     final dir = tmp;
     final gate = Completer<void>();
     final queue = build(
-      fetch: (
-        info,
-        height,
-        onProgress,
-        isCancelled, {
-        audioQuality = '',
-      }) async {
+      fetch: (info, height, onProgress, isCancelled,
+          {audioQuality = '',}) async {
         onProgress(10, 100);
         await gate.future;
         final v = File('${dir.path}/${info.videoId}.webm');
@@ -433,8 +393,7 @@ void main() {
     );
     queue.add(fakeVideo('ttttttttttt'), maxHeight: 480, audioQuality: 'low');
     await until(() =>
-        library.downloads.isNotEmpty &&
-        library.downloads.single.state == 'running');
+        library.downloads.isNotEmpty && library.downloads.single.state == 'running');
 
     // The row the UI reads must still know what was asked for. It used to be
     // rewritten on every progress tick without maxHeight/audioQuality.
@@ -469,13 +428,8 @@ void main() {
     final dir = tmp;
     late final DownloadQueue queue;
     queue = build(
-      fetch: (
-        info,
-        height,
-        onProgress,
-        isCancelled, {
-        audioQuality = '',
-      }) async {
+      fetch: (info, height, onProgress, isCancelled,
+          {audioQuality = '',}) async {
         expect(queue.activeSpeed, isNull); // one sample is not a speed
         onProgress(0, 1000);
         await Future<void>.delayed(const Duration(milliseconds: 300));

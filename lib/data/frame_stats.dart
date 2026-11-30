@@ -3,6 +3,7 @@ library;
 
 import 'dart:ui' show FrameTiming;
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 
 /// The question this answers is not "is the app smooth" — nobody can measure
@@ -122,52 +123,37 @@ List<FrameSample> samplesFrom(List<FrameTiming> timings) => [
         ),
     ];
 
-/// The frame-timing listener behind `frame: build X ms · raster Y ms`.
+/// Prints the frames that miss the budget, and which thread missed it.
 ///
-/// Installed once at boot. It stays quiet while frames fit the budget — a
-/// console that narrates every healthy frame is a console nobody reads — and
-/// prints one line per batch in which at least one frame was late, with the
-/// worst build and raster cost of that batch along with how many frames were
-/// coalesced. Build and raster are reported side by side rather than as a sum:
-/// they run on different threads and need different fixes.
-class SlowFrames {
-  SlowFrames._();
+/// "The app is laggy" is not actionable; "build 4 ms, raster 180 ms" is. The
+/// split matters because the fixes are opposite: a slow build means too many
+/// widgets are rebuilt, a slow raster means too much is being painted (blur,
+/// shadow, oversized images, software GL). One line per second at most, so a
+/// permanently bad frame cannot turn the log into the problem.
+abstract final class SlowFrames {
+  static const _budget = Duration(milliseconds: 32);
+  static DateTime _last = DateTime.fromMillisecondsSinceEpoch(0);
 
-  static bool _installed = false;
-
-  /// Idempotent: a hot restart or a second call from a test harness must not
-  /// register a second listener.
   static void install() {
-    if (_installed) return;
-    _installed = true;
-    SchedulerBinding.instance.addTimingsCallback(_report);
+    SchedulerBinding.instance.addTimingsCallback(_onTimings);
   }
 
-  /// Uninstalls, for tests and for the diagnostics page's "stop measuring".
-  static void uninstall() {
-    if (!_installed) return;
-    _installed = false;
-    SchedulerBinding.instance.removeTimingsCallback(_report);
-  }
-
-  /// Kept public for tests: the formatting is the part worth pinning.
-  static String describe(List<FrameTiming> timings, {int refreshHz = 60}) {
-    final samples = samplesFrom(timings);
-    final summary = _summarize(samples, refreshHz.toDouble());
-    return 'frame: build ${summary.p90Ms.round()} ms · '
-        'raster ${summary.worstMs.round()} ms '
-        '(${timings.length} frame${timings.length == 1 ? '' : 's'} batched)';
-  }
-
-  static FrameSummary _summarize(List<FrameSample> samples, double hz) =>
-      summarizeFrames(samples, refreshHz: hz);
-
-  static void _report(List<FrameTiming> timings) {
-    if (timings.isEmpty) return;
-    final samples = samplesFrom(timings);
-    final summary = _summarize(samples, 60);
-    if (summary.overBudget == 0) return;
-    // ignore: avoid_print
-    print(describe(timings));
+  static void _onTimings(List<FrameTiming> timings) {
+    Duration worstBuild = Duration.zero;
+    Duration worstRaster = Duration.zero;
+    for (final t in timings) {
+      if (t.buildDuration > worstBuild) worstBuild = t.buildDuration;
+      if (t.rasterDuration > worstRaster) worstRaster = t.rasterDuration;
+    }
+    final worst = worstBuild > worstRaster ? worstBuild : worstRaster;
+    if (worst < _budget) return;
+    final now = DateTime.now();
+    if (now.difference(_last).inMilliseconds < 1000) return;
+    _last = now;
+    debugPrint(
+      'frame: build ${worstBuild.inMilliseconds} ms · '
+      'raster ${worstRaster.inMilliseconds} ms '
+      '(${timings.length} frame${timings.length == 1 ? '' : 's'} batched)',
+    );
   }
 }

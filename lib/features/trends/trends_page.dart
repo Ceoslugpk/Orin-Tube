@@ -2,14 +2,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:lt_core/lt_core.dart' show TrendingCategory;
 
 import '../../data/models.dart';
+import '../../app/header_bar.dart';
 import '../../data/session.dart';
 import '../../design/media_widgets.dart';
 import '../../design/skeleton.dart';
-import '../../design/orin_icon.dart';
 import '../../design/orin_icons.dart';
 import '../../design/tokens.dart';
-import '../search/search_page.dart';
 import '../watch/watch_page.dart';
+import '../../design/orin_overlays.dart';
 
 /// Trends — what everyone is watching, per category and per country.
 ///
@@ -146,9 +146,8 @@ class _TrendsPageState extends State<TrendsPage> {
   }
 
   Future<void> _pickRegion() async {
-    final chosen = await showModalBottomSheet<String>(
+    final chosen = await showOrinSheet<String>(
       context: context,
-      backgroundColor: OrinColor.bg1,
       isScrollControlled: true,
       builder: (context) => SafeArea(
         child: ListView(
@@ -198,44 +197,23 @@ class _TrendsPageState extends State<TrendsPage> {
         controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          // header
+          // The shared app header (see app/header_bar.dart). The region picker
+          // rides along as a page action; the search box is the header's own, so
+          // this page no longer needs its own search button.
           SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(
-                OrinSpace.x4,
-                OrinSpace.x4,
-                OrinSpace.x2,
-                OrinSpace.x2,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'Trends',
-                          style: OrinType.title.copyWith(fontSize: 26),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Most watched right now · ranked by views',
-                          style: OrinType.caption.copyWith(
-                            fontSize: 12,
-                            color: OrinColor.ink3,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  GestureDetector(
+            child: OrinHeaderBar(
+              title: 'Trends',
+              subtitle: 'Most watched right now · ranked by views',
+              showFilters: false,
+              actions: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: GestureDetector(
                     onTap: _pickRegion,
+                    behavior: HitTestBehavior.opaque,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
+                      height: 34,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
                       decoration: BoxDecoration(
                         color: OrinColor.fillSoft,
                         borderRadius: BorderRadius.circular(OrinRadius.pill),
@@ -262,66 +240,57 @@ class _TrendsPageState extends State<TrendsPage> {
                       ),
                     ),
                   ),
-                  _IconButton(
-                    asset: OrinIcons.search,
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const SearchPage()),
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
 
-          // category chips
-          SliverToBoxAdapter(
-            child: SizedBox(
-              height: 42,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: OrinSpace.x4),
-                itemCount: TrendingCategory.values.length,
-                separatorBuilder: (_, __) =>
-                    const SizedBox(width: OrinSpace.x2),
-                itemBuilder: (context, i) {
-                  final category = TrendingCategory.values[i];
-                  final on = category == _category;
-                  return GestureDetector(
-                    onTap: () {
-                      if (category == _category) return;
-                      setState(() => _category = category);
-                      _load();
-                    },
-                    child: AnimatedContainer(
-                      duration: OrinMotion.fast,
-                      curve: OrinMotion.out,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(OrinRadius.pill),
-                        gradient: on ? OrinColor.brandGradient : null,
-                        color: on ? null : OrinColor.fillSoft,
-                        border: Border.all(
-                          color: on ? Colors.transparent : OrinColor.glassEdge,
+          // category chips — with a gap below them; the old strip sat directly
+          // on the thumbnails.
+          SliverChipStrip(
+            children: [
+              for (var i = 0; i < TrendingCategory.values.length; i++)
+                Builder(
+                  builder: (context) {
+                    final category = TrendingCategory.values[i];
+                    final on = category == _category;
+                    return GestureDetector(
+                      onTap: () {
+                        if (category == _category) return;
+                        setState(() => _category = category);
+                        _load();
+                      },
+                      child: AnimatedContainer(
+                        duration: OrinMotion.fast,
+                        curve: OrinMotion.out,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(OrinRadius.pill),
+                          gradient: on ? OrinColor.brandGradient : null,
+                          color: on ? null : OrinColor.fillSoft,
+                          border: Border.all(
+                            color:
+                                on ? Colors.transparent : OrinColor.glassEdge,
+                          ),
+                        ),
+                        child: Text(
+                          category.label,
+                          style: OrinType.caption.copyWith(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: on ? OrinColor.onBrand : OrinColor.ink2,
+                          ),
                         ),
                       ),
-                      child: Text(
-                        category.label,
-                        style: OrinType.caption.copyWith(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: on ? OrinColor.onBrand : OrinColor.ink2,
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
+                    );
+                  },
+                ),
+            ],
           ),
 
           if (_loading)
-            const SliverSkeletonList(count: 5)
+            const SliverSkeletonGrid(count: 9)
           else if (_error != null)
             SliverToBoxAdapter(
               child: ErrorState(
@@ -386,31 +355,3 @@ class _TrendsPageState extends State<TrendsPage> {
 }
 
 /// Local copy of the small glass icon button the other pages use.
-class _IconButton extends StatelessWidget {
-  const _IconButton({required this.asset, required this.onTap});
-
-  final String asset;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Padding(
-        padding: const EdgeInsets.all(OrinSpace.x2),
-        child: Container(
-          width: 38,
-          height: 38,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: OrinColor.fillSoft,
-            borderRadius: BorderRadius.circular(OrinRadius.pill),
-            border: Border.all(color: OrinColor.glassEdge),
-          ),
-          child: OrinIcon(asset, size: 17, color: OrinColor.ink2),
-        ),
-      ),
-    );
-  }
-}

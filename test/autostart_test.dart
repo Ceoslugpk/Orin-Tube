@@ -13,8 +13,7 @@ void main() {
 
   group('the desktop entry', () {
     test('is written where the session looks for it', () async {
-      final on =
-          await setStartOnLogin(true, exec: '/usr/bin/orin-tube', dir: tmp);
+      final on = await setStartOnLogin(true, exec: '/usr/bin/orin-tube', dir: tmp);
       expect(on, isTrue);
       final file = File('${tmp.path}/$autostartFileName');
       expect(file.existsSync(), isTrue);

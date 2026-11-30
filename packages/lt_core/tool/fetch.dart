@@ -19,7 +19,6 @@ Future<void> main(List<String> args) async {
   }
 
   final name = downloadFileName(
-    uploader: info.author,
     title: info.title,
     videoId: videoId,
     container: audio.container,

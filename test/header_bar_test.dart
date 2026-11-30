@@ -60,8 +60,7 @@ void main() {
           ),
           child: Scaffold(
             body: OrinHeaderBar(
-              title:
-                  'A video title that is far too long for one line and then some',
+              title: 'A video title that is far too long for one line and then some',
               subtitle: 'Channel',
               actions: actions,
               showFilters: true,

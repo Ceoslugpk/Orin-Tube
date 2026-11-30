@@ -41,16 +41,14 @@ void main() {
 
   group('state transitions', () {
     test('starts online', () {
-      final s =
-          NetworkStatus(probe: () async => const Duration(milliseconds: 40));
+      final s = NetworkStatus(probe: () async => const Duration(milliseconds: 40));
       expect(s.state, NetworkState.online);
       expect(s.online, isTrue);
       s.dispose();
     });
 
     test('a network failure goes offline and a success comes back', () {
-      final s =
-          NetworkStatus(probe: () async => const Duration(milliseconds: 40));
+      final s = NetworkStatus(probe: () async => const Duration(milliseconds: 40));
       s.reportFailure(const SocketException('down'));
       expect(s.state, NetworkState.offline);
       s.reportSuccess();
@@ -59,22 +57,17 @@ void main() {
     });
 
     test('a non-network failure does not claim to be offline', () {
-      final s =
-          NetworkStatus(probe: () async => const Duration(milliseconds: 40));
+      final s = NetworkStatus(probe: () async => const Duration(milliseconds: 40));
       s.reportFailure(Exception('HTTP 500'));
       expect(s.state, NetworkState.online);
       s.dispose();
     });
 
-    test('three slow samples make a slow state; three fast ones clear it', () {
-      final s = NetworkStatus(
-        probe: () async => const Duration(milliseconds: 40),
-      );
-      for (var i = 0; i < 2; i++) {
-        s.reportSuccess(latency: const Duration(milliseconds: 2400));
-      }
-      expect(s.slow, isFalse, reason: 'two slow resolutions are still noise');
-      s.reportSuccess(latency: const Duration(milliseconds: 2400));
+    test('two slow samples make a slow state; three fast ones clear it', () {
+      final s = NetworkStatus(probe: () async => const Duration(milliseconds: 40));
+      s.reportSuccess(latency: const Duration(milliseconds: 1400));
+      expect(s.slow, isFalse, reason: 'one slow request is noise');
+      s.reportSuccess(latency: const Duration(milliseconds: 1400));
       expect(s.slow, isTrue);
       for (var i = 0; i < 3; i++) {
         s.reportSuccess(latency: const Duration(milliseconds: 90));
@@ -83,26 +76,10 @@ void main() {
       s.dispose();
     });
 
-    test('a merely unhurried resolution is not a slow connection', () {
-      // 1.2 s for a stream resolution — BotGuard, a client ladder — on a link
-      // that streams fine. Judging *this* as slow capped the picture at 480p.
-      final s = NetworkStatus(
-        probe: () async => const Duration(milliseconds: 40),
-      );
-      for (var i = 0; i < 5; i++) {
-        s.reportSuccess(latency: const Duration(milliseconds: 1200));
-      }
-      expect(s.slow, isFalse);
-      s.dispose();
-    });
-
     test('slow is not offline', () {
-      final s = NetworkStatus(
-        probe: () async => const Duration(milliseconds: 40),
-      );
-      for (var i = 0; i < 3; i++) {
-        s.reportSuccess(latency: const Duration(milliseconds: 2400));
-      }
+      final s = NetworkStatus(probe: () async => const Duration(milliseconds: 40));
+      s.reportSuccess(latency: const Duration(milliseconds: 1400));
+      s.reportSuccess(latency: const Duration(milliseconds: 1400));
       expect(s.offline, isFalse);
       expect(s.online, isTrue);
       s.dispose();

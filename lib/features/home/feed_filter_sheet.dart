@@ -5,6 +5,7 @@ import '../../data/session.dart';
 import '../../design/orin_icon.dart';
 import '../../design/orin_icons.dart';
 import '../../design/tokens.dart';
+import '../../design/orin_overlays.dart';
 
 /// The three feed switches, in a sheet.
 ///
@@ -14,22 +15,14 @@ import '../../design/tokens.dart';
 /// "Apply" that can be forgotten is a switch that lies about its state.
 Future<void> showFeedFilterSheet(BuildContext context) {
   final wide = MediaQuery.sizeOf(context).width > 760;
-  return showModalBottomSheet<void>(
+  return showOrinSheet<void>(
     context: context,
-    backgroundColor: Colors.transparent,
-    barrierColor: OrinColor.scrim,
-    isScrollControlled: true,
+    surface: false,
     builder: (context) => Align(
       alignment: wide ? Alignment.center : Alignment.bottomCenter,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: wide ? 460 : double.infinity),
-        child: Container(
-          decoration: BoxDecoration(
-            color: OrinColor.bg1,
-            borderRadius: BorderRadius.circular(OrinRadius.lg),
-            border: Border.all(color: OrinColor.glassEdge),
-            boxShadow: OrinShadow.glass,
-          ),
+        child: OrinPopupSurface(
           padding: const EdgeInsets.fromLTRB(
             OrinSpace.x5,
             OrinSpace.x3,

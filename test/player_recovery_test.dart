@@ -74,8 +74,7 @@ void main() {
         sidebarCollapsedFor(settings, width);
 
     const auto = OrinSettings();
-    const manualOpen =
-        OrinSettings(sidebarCollapsed: false, sidebarAuto: false);
+    const manualOpen = OrinSettings(sidebarCollapsed: false, sidebarAuto: false);
     const manualShut = OrinSettings(sidebarCollapsed: true, sidebarAuto: false);
 
     test('auto mode follows the window width', () {
@@ -99,8 +98,7 @@ void main() {
   });
 
   group('the rail actually takes the width it reports', () {
-    Future<double> measure(WidgetTester tester,
-        {required bool collapsed}) async {
+    Future<double> measure(WidgetTester tester, {required bool collapsed}) async {
       // A tall enough surface: the rail is a fixed column and overflows a
       // 600x800 test window, which fails the test for the wrong reason.
       tester.view.physicalSize = const Size(1400, 1400);
@@ -113,8 +111,7 @@ void main() {
               children: [
                 OrinSidebar(
                   tabs: const [
-                    OrinDestination(
-                        label: 'Home', icon: 'home', hint: 'For you'),
+                    OrinDestination(label: 'Home', icon: 'home', hint: 'For you'),
                   ],
                   secondary: const [],
                   index: 0,

@@ -1,31 +1,26 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../design/focus_ring.dart';
 import '../../design/orin_icon.dart';
-import '../../design/orin_glass.dart';
 import '../../design/tokens.dart';
 
-/// One glyph-sized control in the player chrome.
+/// One icon in the player's control bar.
 ///
-/// It is shared: the bar along the bottom, the centre cluster and the volume
-/// group all draw the same button, and a control that looks different in each
-/// place reads as a different control.
-class PlayerChromeButton extends StatelessWidget {
+/// Lives in its own file so the volume control (and its hover behaviour) can be
+/// built and tested without the watch page behind it.
+class PlayerChromeButton extends StatefulWidget {
   const PlayerChromeButton({
     super.key,
     required this.icon,
     required this.onTap,
     this.size = 20,
-    this.glass = false,
     this.active = false,
     this.tooltip,
-    this.color,
-    this.enabled = true,
   });
 
   final String icon;
   final VoidCallback onTap;
   final double size;
-  final bool glass;
 
   /// A lit state — subtitle track on, sleep timer running.
   final bool active;
@@ -33,49 +28,38 @@ class PlayerChromeButton extends StatelessWidget {
   /// What the button does. Shown on hover, and read by screen readers.
   final String? tooltip;
 
-  /// Overrides the glyph colour — the cast button is a hint, not a control, and
-  /// reads quieter than the rest of the row.
-  final Color? color;
+  @override
+  State<PlayerChromeButton> createState() => PlayerChromeButtonState();
+}
 
-  /// False when the action has nowhere to go (no next video in the queue). The
-  /// button is still drawn, dimmed, so the row does not jump about as the queue
-  /// changes — a control that appears and disappears is worse than one that is
-  /// obviously unavailable.
-  final bool enabled;
+class PlayerChromeButtonState extends State<PlayerChromeButton> {
+  bool _hover = false;
+  bool _down = false;
 
   @override
   Widget build(BuildContext context) {
+    // White, not `OrinColor.ink`: this bar sits on a video, in both themes, and
+    // the app's ink is black in one of them.
     final glyph = OrinIcon(
-      icon,
-      size: size,
-      color: !enabled
-          ? OrinColor.ink3.withValues(alpha: .5)
-          : active
-              ? OrinColor.brand1
-              : (color ?? OrinColor.ink),
-    );
-    final core_ = glass
-        ? OrinGlass(
-            tier: OrinGlassTier.md,
-            radius: OrinRadius.pill,
-            padding: const EdgeInsets.all(11),
-            child: glyph,
-          )
-        : glyph;
-
-    // 36 px is the smallest target that is comfortable with a mouse and still
-    // fits eight controls on a 720 px player.
-    final button = SizedBox(
-      width: glass ? 54 : 36,
-      height: glass ? 54 : 36,
-      child: Center(child: core_),
+      widget.icon,
+      size: widget.size,
+      color: widget.active
+          ? OrinColor.brand1
+          : Colors.white.withValues(alpha: _hover ? 1 : .92),
     );
 
+    // 40 px targets: the smallest size that is comfortable with a mouse and
+    // still fits eight controls on a 720 px player.
+    //
+    // Every control answers the pointer: a disc fades in under it, the glyph
+    // brightens, and it dips 4 % on press. A bar of icons that do not react
+    // reads as a screenshot, which is exactly what "the controls look dead"
+    // means.
     return Semantics(
       button: true,
-      label: tooltip,
+      label: widget.tooltip,
       child: Tooltip(
-        message: tooltip ?? '',
+        message: widget.tooltip ?? '',
         waitDuration: const Duration(milliseconds: 500),
         decoration: BoxDecoration(
           color: OrinColor.bg2,
@@ -85,12 +69,50 @@ class PlayerChromeButton extends StatelessWidget {
           fontSize: 11,
           color: OrinColor.ink,
         ),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: enabled ? onTap : null,
-          child: button,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() {
+            _hover = false;
+            _down = false;
+          }),
+          child: OrinFocusRing(
+            onActivate: widget.onTap,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (_) => setState(() => _down = true),
+              onTapCancel: () => setState(() => _down = false),
+              onTapUp: (_) => setState(() => _down = false),
+              onTap: widget.onTap,
+              child: SizedBox(
+                width: 40,
+                height: 40,
+                child: Center(
+                  child: AnimatedScale(
+                    duration: OrinMotion.fast,
+                    curve: OrinMotion.out,
+                    scale: _down ? .93 : 1,
+                    child: AnimatedContainer(
+                      duration: OrinMotion.fast,
+                      curve: OrinMotion.out,
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.white.withValues(
+                          alpha: _hover ? .14 : (_down ? .2 : 0),
+                        ),
+                      ),
+                      child: Center(child: glyph),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
   }
 }
+

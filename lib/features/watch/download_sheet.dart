@@ -9,6 +9,7 @@ import '../../design/orin_glass.dart';
 import '../../design/orin_icon.dart';
 import '../../design/orin_icons.dart';
 import '../../design/tokens.dart';
+import '../../design/orin_overlays.dart';
 
 /// What the user chose for one download.
 class DownloadChoice {
@@ -120,10 +121,10 @@ Future<DownloadChoice?> showDownloadSheet(
   required String title,
   required String thumbnail,
 }) {
-  return showModalBottomSheet<DownloadChoice>(
+  return showOrinSheet<DownloadChoice>(
     context: context,
-    backgroundColor: Colors.transparent,
-    isScrollControlled: true,
+    maxWidth: MediaQuery.sizeOf(context).width > 760 ? 520 : null,
+    surface: false,
     builder: (sheetContext) => DownloadSheet(
       info: info,
       title: title,
@@ -305,7 +306,7 @@ class _DownloadSheetState extends State<DownloadSheet> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Saved to ${Session.api.downloadRoot.path.isEmpty ? 'the downloads folder' : _prettyPath(Session.api.downloadRoot.path)}',
+                    'Saved to ${Session.api.downloadFolder.path.isEmpty ? 'the downloads folder' : _prettyPath(Session.api.downloadFolder.path)}',
                     style: OrinType.caption.copyWith(
                       fontSize: 10.5,
                       color: OrinColor.ink3,

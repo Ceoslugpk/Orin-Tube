@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'channel_logos.dart';
 import 'models.dart';
 
 /// The local library: subscriptions, watch history, download queue, settings.
@@ -24,6 +25,21 @@ class Library extends ChangeNotifier {
   List<String> _searchHistory = [];
   List<QueuedVideo> _queue = [];
   String? _queueCurrentId;
+  Map<String, String> _logos = {};
+
+  /// Which uploads have already been announced, per channel.
+  ///
+  /// Persisted, because a ledger that resets at every launch can never tell you
+  /// about an upload that happened while the app was closed — it would only ever
+  /// see "new" videos appear during a session.
+  Map<String, List<String>> _alertSeen = {};
+
+  /// Thumbs, kept locally: `1` up, `-1` down, absent means no opinion.
+  ///
+  /// There is no account to send a like to, so the honest version of that button
+  /// is a *local* verdict: it is remembered, it shows on the pill, and it makes
+  /// "liked" a fact about this device rather than a lie about YouTube.
+  final Map<String, int> _ratings = {};
   OrinSettings _settings = const OrinSettings();
 
   bool _loaded = false;
@@ -130,6 +146,26 @@ class Library extends ChangeNotifier {
               .take(searchHistoryLimit)
               .toList();
           _queueCurrentId = raw['queueCurrent'] as String?;
+          final ratings = raw['ratings'];
+          if (ratings is Map) {
+            ratings.forEach((k, v) {
+              final score = v is num ? v.toInt() : int.tryParse('$v');
+              if (score == 1 || score == -1) _ratings['$k'] = score!;
+            });
+          }
+          final seen = raw['alertSeen'];
+          if (seen is Map) {
+            _alertSeen = {
+              for (final e in seen.entries)
+                '${e.key}': (e.value as List?)?.whereType<String>().toList() ??
+                    <String>[],
+            };
+          }
+          final logos = raw['logos'];
+          if (logos is Map) {
+            _logos = logos.map((k, v) => MapEntry('$k', '$v'));
+            ChannelLogos.load(_logos.cast<String, dynamic>());
+          }
           final s = raw['settings'];
           if (s is Map) {
             _settings = OrinSettings.fromJson(s.cast<String, dynamic>());
@@ -146,6 +182,37 @@ class Library extends ChangeNotifier {
     }
     _loaded = true;
     notifyListeners();
+  }
+
+  /// The local verdict on [videoId]: `1`, `-1`, or `null`.
+  int? ratingOf(String videoId) => _ratings[videoId];
+
+  /// Sets (or, when [score] equals the current verdict, clears) the local
+  /// verdict. Returns the new state so the caller can describe it.
+  int? setRating(String videoId, int score) {
+    final current = _ratings[videoId];
+    if (current == score) {
+      _ratings.remove(videoId);
+    } else {
+      _ratings[videoId] = score;
+    }
+    _scheduleSave();
+    notifyListeners();
+    return _ratings[videoId];
+  }
+
+  /// What the new-upload checker has already announced.
+  Map<String, List<String>> get alertSeen => _alertSeen;
+
+  void setAlertSeen(Map<String, List<String>> seen) {
+    _alertSeen = seen;
+    _scheduleSave();
+  }
+
+  /// Persist the remembered channel logos. Debounced like every other write,
+  /// because a page of 20 results would otherwise mean 20 file writes.
+  Future<void> saveLogos() async {
+    _scheduleSave();
   }
 
   void _scheduleSave() {
@@ -168,6 +235,11 @@ class Library extends ChangeNotifier {
           'searches': _searchHistory,
           'queue': _queue.map((e) => e.toJson()).toList(),
           'queueCurrent': _queueCurrentId,
+          'ratings': _ratings,
+          // Remembered channel logos. Cheap, bounded, and the reason a
+          // subscription-feed row can show a real logo it was never sent.
+          'logos': ChannelLogos.toJson,
+          'alertSeen': _alertSeen,
           'settings': _settings.toJson(),
         }),
         flush: true,
@@ -207,6 +279,25 @@ class Library extends ChangeNotifier {
     _scheduleSave();
     notifyListeners();
   }
+
+  /// Turns new-upload alerts on or off for one channel.
+  ///
+  /// Per channel because a single feed that posts four times a day is the reason
+  /// people turn notifications off altogether, and losing the other ninety is
+  /// the wrong answer to that.
+  void setChannelAlerts(String channelId, bool on) {
+    if (!isSubscribed(channelId)) return;
+    _subscriptions = [
+      for (final s in _subscriptions)
+        s.channelId == channelId ? s.copyWith(alerts: on) : s,
+    ];
+    _scheduleSave();
+    notifyListeners();
+  }
+
+  /// The channel's subscription, if there is one.
+  Subscription? subscriptionFor(String channelId) =>
+      _subscriptions.where((s) => s.channelId == channelId).firstOrNull;
 
   void unsubscribe(String channelId) {
     _subscriptions =

@@ -37,10 +37,10 @@ search|orintube://search?q=music|
 channel|https://www.youtube.com/channel/$CH|
 playlist|https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI|
 shorts|https://www.youtube.com/shorts/$VID|
-nav-trends||0.10,0.206
-nav-library||0.10,0.279
-settings||0.928,0.040
-account-popover||0.974,0.040
+nav-trends||0.088,0.483
+nav-library||0.088,0.638
+settings||0.943,0.079
+account-popover||0.972,0.079
 EOF
 )
 
@@ -52,19 +52,6 @@ command -v Xvfb >/dev/null || { echo "need Xvfb"; exit 2; }
 command -v import >/dev/null || { echo "need imagemagick"; exit 2; }
 [ -x "$BIN" ] || { echo "no binary at $BIN — run: flutter build linux --release"; exit 2; }
 mkdir -p "$OUT"
-
-# ── a HOME that is already past the first-run reminder ──────────────────────
-# The reminder is a modal: its barrier eats the first click of every click case,
-# so `nav-library` photographed the dialog and passed (the hover highlight
-# changed the frame). A throwaway HOME with the reminder dismissed makes the
-# clicks land where the case means them to. Override with SMOKE_HOME=/some/dir.
-if [ -z "${SMOKE_HOME:-}" ]; then
-  SMOKE_HOME=$(mktemp -d)
-fi
-export HOME=$SMOKE_HOME
-mkdir -p "$HOME/.local/share/dev.orin.orintube"
-printf '{"settings":{"showReminder":false}}' \
-  >"$HOME/.local/share/dev.orin.orintube/library.json"
 
 # ── display ──────────────────────────────────────────────────────────────────
 Xvfb "$DISP" -screen 0 1400x900x24 -nolisten tcp >/dev/null 2>&1 &

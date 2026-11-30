@@ -1,30 +1,23 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orintube/features/watch/gesture_policy.dart';
 import 'package:orintube/features/watch/player_gestures.dart';
 
-/// The gesture layer, driven by real pointers.
-///
-/// `gesture_policy_test.dart` pins the arithmetic; this file checks that the
-/// layer actually recognises the gesture and hands the right numbers over —
-/// the half a widget can get wrong even when the maths is right.
-class _Harness {
-  final seeks = <Duration>[];
-  final volumes = <double>[];
-  final dims = <double>[];
-  final swipes = <SwipeIntent>[];
-  final zooms = <ZoomIntent>[];
-  final holds = <bool>[];
-  var taps = 0;
-
-  Widget build({
-    Duration position = const Duration(seconds: 30),
-    Duration duration = const Duration(minutes: 4),
-    bool fullscreen = false,
-    bool withSwipe = true,
-    bool withZoom = true,
-  }) {
-    return MaterialApp(
+/// Builds the gesture layer over a 400x225 black box, with a recording seek.
+Widget _host({
+  required List<Duration> seeks,
+  Duration step = const Duration(seconds: 10),
+  bool doubleTap = true,
+  bool hold = false,
+  List<bool>? holds,
+  Duration position = const Duration(seconds: 100),
+  EdgeInsets insets = EdgeInsets.zero,
+  bool locked = false,
+  VoidCallback? onLockedTap,
+  bool pinch = false,
+  VoidCallback? onPinchIn,
+  VoidCallback? onPinchOut,
+}) =>
+    MaterialApp(
       home: Scaffold(
         body: Center(
           child: SizedBox(
@@ -32,211 +25,271 @@ class _Harness {
             height: 225,
             child: PlayerGestureLayer(
               position: position,
-              duration: duration,
-              volume: .5,
+              duration: const Duration(seconds: 400),
+              volume: 1,
               dim: 0,
-              fullscreen: fullscreen,
               onSeek: seeks.add,
-              onVolume: volumes.add,
-              onDim: dims.add,
-              onTap: () => taps++,
-              onHoldSpeed: holds.add,
-              onSwipe: withSwipe ? swipes.add : null,
-              onZoom: withZoom ? zooms.add : null,
+              onVolume: (_) {},
+              onDim: (_) {},
+              onTap: () {},
+              seekStep: step,
+              doubleTapSeek: doubleTap,
+              systemGestureInsets: insets,
+              holdToSpeedUp: hold,
+              onHoldSpeed: holds?.add,
+              locked: locked,
+              onLockedTap: onLockedTap,
+              pinchGestures: pinch,
+              onPinchIn: onPinchIn,
+              onPinchOut: onPinchOut,
               child: const ColoredBox(color: Colors.black),
             ),
           ),
         ),
       ),
     );
-  }
-}
-
-/// Two taps, close enough together to be a double tap.
-Future<void> doubleTapAt(WidgetTester tester, Offset local) async {
-  // Tap points are given in the layer's own coordinates (400 x 225), the way a
-  // reader of the test thinks about "the right half"; the layer is centred in
-  // the test window, so the origin has to be added back.
-  final at = tester.getTopLeft(find.byType(PlayerGestureLayer)) + local;
-  await tester.tapAt(at);
-  await tester.pump(const Duration(milliseconds: 80));
-  await tester.tapAt(at);
-  // Past the double-tap timeout, so the recogniser has fired and the ripple's
-  // own clock has had a frame to start.
-  await tester.pump(const Duration(milliseconds: 80));
-  await tester.pump(const Duration(milliseconds: 400));
-}
 
 void main() {
-  late _Harness h;
-
-  setUp(() => h = _Harness());
-
-  testWidgets('a tap toggles the chrome', (tester) async {
-    await tester.pumpWidget(h.build());
-    await tester.tap(find.byType(PlayerGestureLayer));
-    // A detector that also watches for double taps has to wait out the
-    // double-tap timeout before it can call a single tap a tap.
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(h.taps, 1);
-    expect(h.seeks, isEmpty);
-  });
-
-  testWidgets('double tap right seeks forward ten seconds', (tester) async {
-    await tester.pumpWidget(h.build());
-    await doubleTapAt(tester, const Offset(360, 110));
-    expect(h.seeks.single, const Duration(seconds: 40));
-    expect(find.text('+10s'), findsOneWidget);
-  });
-
-  testWidgets('double tap left seeks back ten seconds', (tester) async {
-    await tester.pumpWidget(h.build());
-    await doubleTapAt(tester, const Offset(40, 110));
-    expect(h.seeks.single, const Duration(seconds: 20));
-    expect(find.text('−10s'), findsOneWidget);
-  });
-
-  testWidgets('repeated taps accumulate in the label, not in the seek', (
+  testWidgets('double tap on the right seeks forward by the step', (
     tester,
   ) async {
-    await tester.pumpWidget(h.build());
-    // Three double taps on the same side: the bubble climbs 10 → 20 → 30 while
-    // every seek stays one step from the current position.
-    await doubleTapAt(tester, const Offset(360, 110));
-    await doubleTapAt(tester, const Offset(360, 110));
-    expect(find.text('+20s'), findsOneWidget);
-    await doubleTapAt(tester, const Offset(360, 110));
-    expect(find.text('+30s'), findsOneWidget);
-    expect(h.seeks.length, 3);
-    for (final seek in h.seeks) {
-      expect(seek, const Duration(seconds: 40));
-    }
+    final seeks = <Duration>[];
+    await tester.pumpWidget(_host(seeks: seeks));
+    final centre = tester.getCenter(find.byType(PlayerGestureLayer));
+    final right = Offset(centre.dx + 120, centre.dy);
+    await tester.tapAt(right);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(right);
+    await tester.pumpAndSettle();
+    expect(seeks, [const Duration(seconds: 110)]);
   });
 
-  testWidgets('the centre of the picture does not seek', (tester) async {
-    await tester.pumpWidget(h.build());
-    await doubleTapAt(tester, const Offset(200, 110));
-    expect(h.seeks, isEmpty);
+  testWidgets('double tap on the left seeks back by the step', (tester) async {
+    final seeks = <Duration>[];
+    await tester.pumpWidget(_host(seeks: seeks));
+    final centre = tester.getCenter(find.byType(PlayerGestureLayer));
+    final left = Offset(centre.dx - 120, centre.dy);
+    await tester.tapAt(left);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(left);
+    await tester.pumpAndSettle();
+    expect(seeks, [const Duration(seconds: 90)]);
   });
 
-  testWidgets('a seek is clamped to the end of the video', (tester) async {
+  testWidgets('a 30 s step is honoured', (tester) async {
+    final seeks = <Duration>[];
     await tester.pumpWidget(
-      h.build(position: const Duration(minutes: 3, seconds: 57)),
+      _host(seeks: seeks, step: const Duration(seconds: 30)),
     );
-    await doubleTapAt(tester, const Offset(360, 110));
-    expect(h.seeks.single, const Duration(minutes: 4));
+    final centre = tester.getCenter(find.byType(PlayerGestureLayer));
+    final right = Offset(centre.dx + 120, centre.dy);
+    await tester.tapAt(right);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(right);
+    await tester.pumpAndSettle();
+    expect(seeks, [const Duration(seconds: 130)]);
   });
 
-  testWidgets('swipe up asks for fullscreen', (tester) async {
-    await tester.pumpWidget(h.build());
-    await tester.drag(find.byType(PlayerGestureLayer), const Offset(0, -80));
-    await tester.pumpAndSettle();
-    expect(h.swipes.single, SwipeIntent.enterFullscreen);
-    expect(h.seeks, isEmpty);
-  });
-
-  testWidgets('swipe down leaves fullscreen, or collapses a window', (
-    tester,
-  ) async {
-    await tester.pumpWidget(h.build(fullscreen: true));
-    await tester.drag(find.byType(PlayerGestureLayer), const Offset(0, 90));
-    await tester.pumpAndSettle();
-    expect(h.swipes.single, SwipeIntent.exitFullscreen);
-
-    await tester.pumpWidget(h.build(fullscreen: false));
-    await tester.drag(find.byType(PlayerGestureLayer), const Offset(0, 90));
-    await tester.pumpAndSettle();
-    expect(h.swipes.last, SwipeIntent.collapse);
-  });
-
-  testWidgets('a small slow drag is not a swipe', (tester) async {
-    await tester.pumpWidget(h.build());
-    await tester.drag(
-      find.byType(PlayerGestureLayer),
-      const Offset(0, -14),
-      touchSlopY: 0,
+  testWidgets('forward is clamped at the end of the video', (tester) async {
+    final seeks = <Duration>[];
+    await tester.pumpWidget(
+      _host(seeks: seeks, position: const Duration(seconds: 398)),
     );
+    final centre = tester.getCenter(find.byType(PlayerGestureLayer));
+    final right = Offset(centre.dx + 120, centre.dy);
+    await tester.tapAt(right);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(right);
     await tester.pumpAndSettle();
-    expect(h.swipes, isEmpty);
+    expect(seeks, [const Duration(seconds: 400)]);
   });
 
-  testWidgets('a horizontal drag scrubs and commits on release',
+  testWidgets('back is clamped at zero', (tester) async {
+    final seeks = <Duration>[];
+    await tester.pumpWidget(
+      _host(seeks: seeks, position: const Duration(seconds: 3)),
+    );
+    final centre = tester.getCenter(find.byType(PlayerGestureLayer));
+    final left = Offset(centre.dx - 120, centre.dy);
+    await tester.tapAt(left);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(left);
+    await tester.pumpAndSettle();
+    expect(seeks, [Duration.zero]);
+  });
+
+  testWidgets('double-tap disabled: no seek happens', (tester) async {
+    final seeks = <Duration>[];
+    await tester.pumpWidget(_host(seeks: seeks, doubleTap: false));
+    final centre = tester.getCenter(find.byType(PlayerGestureLayer));
+    final right = Offset(centre.dx + 120, centre.dy);
+    await tester.tapAt(right);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(right);
+    await tester.pumpAndSettle();
+    expect(seeks, isEmpty);
+  });
+
+  testWidgets('hold reports press and release', (tester) async {
+    final seeks = <Duration>[];
+    final holds = <bool>[];
+    await tester.pumpWidget(_host(seeks: seeks, hold: true, holds: holds));
+    final centre = tester.getCenter(find.byType(PlayerGestureLayer));
+    final gesture = await tester.startGesture(centre);
+    await tester.pump(const Duration(milliseconds: 600));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(holds, [true, false]);
+    // A hold must not be mistaken for a seek.
+    expect(seeks, isEmpty);
+  });
+
+  testWidgets('hold disabled: no callbacks', (tester) async {
+    final seeks = <Duration>[];
+    final holds = <bool>[];
+    await tester.pumpWidget(_host(seeks: seeks, hold: false, holds: holds));
+    final centre = tester.getCenter(find.byType(PlayerGestureLayer));
+    final gesture = await tester.startGesture(centre);
+    await tester.pump(const Duration(milliseconds: 600));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(holds, isEmpty);
+  });
+
+  // The mobile rules. Each of these is a bug someone filed against a real
+  // player: a double tap in the middle of the screen that jumps the video, a
+  // swipe that starts where the OS wants its back gesture, and a cancelled drag
+  // that still commits.
+
+  testWidgets('a double tap in the middle third does nothing', (tester) async {
+    final seeks = <Duration>[];
+    await tester.pumpWidget(_host(seeks: seeks));
+    final centre = tester.getCenter(find.byType(PlayerGestureLayer));
+    await tester.tapAt(centre);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(centre);
+    await tester.pumpAndSettle();
+    expect(seeks, isEmpty);
+  });
+
+  testWidgets('a horizontal drag that starts in the back-gesture zone is left '
+      'to the system', (tester) async {
+    final seeks = <Duration>[];
+    await tester.pumpWidget(
+      _host(seeks: seeks, insets: const EdgeInsets.only(left: 24, right: 24)),
+    );
+    final box = tester.getRect(find.byType(PlayerGestureLayer));
+    final edge = Offset(box.left + 10, box.center.dy);
+    final gesture = await tester.startGesture(edge);
+    await gesture.moveBy(const Offset(90, 0));
+    await gesture.moveBy(const Offset(90, 0));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(seeks, isEmpty);
+  });
+
+  testWidgets('the same drag away from the edge still seeks', (tester) async {
+    final seeks = <Duration>[];
+    await tester.pumpWidget(
+      _host(seeks: seeks, insets: const EdgeInsets.only(left: 24, right: 24)),
+    );
+    final box = tester.getRect(find.byType(PlayerGestureLayer));
+    final middle = Offset(box.center.dx, box.center.dy);
+    final gesture = await tester.startGesture(middle);
+    await gesture.moveBy(const Offset(60, 0));
+    await gesture.moveBy(const Offset(60, 0));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(seeks, hasLength(1));
+    expect(seeks.single, greaterThan(const Duration(seconds: 100)));
+  });
+
+  testWidgets('a cancelled drag does not commit a seek', (tester) async {
+    final seeks = <Duration>[];
+    await tester.pumpWidget(_host(seeks: seeks));
+    final centre = tester.getCenter(find.byType(PlayerGestureLayer));
+    final gesture = await tester.startGesture(centre);
+    await gesture.moveBy(const Offset(80, 0));
+    await tester.pump();
+    await gesture.cancel();
+    await tester.pumpAndSettle();
+    expect(seeks, isEmpty);
+  });
+
+  // ── round 34: touch lock and pinch ────────────────────────────────────
+
+  testWidgets('a locked picture answers a tap with the hint, not the transport',
       (tester) async {
-    await tester.pumpWidget(h.build());
-    final origin = tester.getTopLeft(find.byType(PlayerGestureLayer));
-    final gesture = await tester.startGesture(origin + const Offset(100, 110));
-    await gesture.moveBy(const Offset(40, 0));
-    await tester.pump();
-    // Nothing has moved yet: the seek is committed on release so a wobbly
-    // thumb cannot thrash the engine.
-    expect(h.seeks, isEmpty);
-    expect(find.text('0:40'), findsNothing);
-    await gesture.moveBy(const Offset(100, 0));
-    await tester.pump();
-    await gesture.up();
-    await tester.pumpAndSettle();
-    // 30 s + 140/400 of four minutes = 30 + 84 = 114 s.
-    expect(h.seeks.single, const Duration(seconds: 114));
+    var lockedTaps = 0;
+    var taps = 0;
+    await tester.pumpWidget(_host(
+      seeks: [],
+      locked: true,
+      onLockedTap: () => lockedTaps++,
+    ));
+    await tester.tap(find.byType(PlayerGestureLayer));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(lockedTaps, 1);
+    expect(taps, 0);
   });
 
-  testWidgets('sliding up while scrubbing drops to a quarter speed', (
-    tester,
-  ) async {
-    await tester.pumpWidget(h.build());
-    final origin = tester.getTopLeft(find.byType(PlayerGestureLayer));
-    final gesture = await tester.startGesture(origin + const Offset(100, 60));
-    await gesture.moveBy(const Offset(40, 0));
-    await tester.pump();
-    await gesture.moveBy(const Offset(100, -60));
-    await tester.pump();
-    expect(find.text('fine'), findsOneWidget);
-    await gesture.up();
-    await tester.pumpAndSettle();
-    // A quarter of the 84 s a plain drag would have travelled.
-    expect(h.seeks.single, const Duration(seconds: 51));
+  testWidgets('a locked picture does not seek on a double tap', (tester) async {
+    final seeks = <Duration>[];
+    await tester.pumpWidget(_host(seeks: seeks, locked: true));
+    final box = tester.getCenter(find.byType(PlayerGestureLayer));
+    const far = Offset(150, 0);
+    await tester.tapAt(box + far);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(box + far);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(seeks, isEmpty);
   });
 
-  testWidgets('a pinch asks for fill, and pinching back asks for fit', (
-    tester,
-  ) async {
-    await tester.pumpWidget(h.build());
-    final origin = tester.getTopLeft(find.byType(PlayerGestureLayer));
-    final a = await tester.startGesture(origin + const Offset(180, 110));
-    final b = await tester.startGesture(origin + const Offset(220, 110));
-    await a.moveBy(const Offset(-60, 0));
-    await b.moveBy(const Offset(60, 0));
-    await tester.pump();
+  testWidgets('pinching in drops to the mini player, pinching out goes big',
+      (tester) async {
+    var pinchedIn = 0;
+    var pinchedOut = 0;
+    await tester.pumpWidget(_host(
+      seeks: [],
+      pinch: true,
+      onPinchIn: () => pinchedIn++,
+      onPinchOut: () => pinchedOut++,
+    ));
+    final centre = tester.getCenter(find.byType(PlayerGestureLayer));
+
+    // Two fingers closing: 100 dp apart down to 40.
+    final a = await tester.startGesture(centre - const Offset(50, 0));
+    final b = await tester.startGesture(centre + const Offset(50, 0));
+    await a.moveBy(const Offset(30, 0));
+    await b.moveBy(const Offset(-30, 0));
     await a.up();
     await b.up();
-    await tester.pumpAndSettle();
-    expect(h.zooms.single, ZoomIntent.fill);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(pinchedIn, 1);
+
+    // And opening: 40 dp apart out to 120.
+    final c = await tester.startGesture(centre - const Offset(20, 0));
+    final d = await tester.startGesture(centre + const Offset(20, 0));
+    await c.moveBy(const Offset(-40, 0));
+    await d.moveBy(const Offset(40, 0));
+    await c.up();
+    await d.up();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(pinchedOut, 1);
   });
 
-  testWidgets('holding plays fast and letting go restores the rate', (
-    tester,
-  ) async {
-    await tester.pumpWidget(h.build());
-    final origin = tester.getTopLeft(find.byType(PlayerGestureLayer));
-    final gesture = await tester.startGesture(origin + const Offset(200, 110));
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.pump(const Duration(milliseconds: 700));
-    expect(h.holds, [true]);
-    await gesture.up();
-    await tester.pumpAndSettle();
-    expect(h.holds, [true, false]);
-  });
-
-  testWidgets('with no swipe handler the edge grammar still works', (
-    tester,
-  ) async {
-    await tester.pumpWidget(h.build(withSwipe: false));
-    // With no swipe handler the pre-mobile grammar stands: in the middle of the
-    // picture a vertical drag is volume (right half) or dim (left half), and no
-    // fullscreen intent is ever produced. That is what the desktop keeps.
-    await tester.drag(find.byType(PlayerGestureLayer), const Offset(0, -80));
-    await tester.pumpAndSettle();
-    expect(h.swipes, isEmpty);
-    expect(h.volumes.single, greaterThan(.5));
-    expect(h.dims, isEmpty);
+  testWidgets('a pinch in the middle of the picture does not also seek',
+      (tester) async {
+    final seeks = <Duration>[];
+    await tester.pumpWidget(_host(seeks: seeks, pinch: true));
+    final centre = tester.getCenter(find.byType(PlayerGestureLayer));
+    final a = await tester.startGesture(centre - const Offset(60, 0));
+    final b = await tester.startGesture(centre + const Offset(60, 0));
+    await a.moveBy(const Offset(40, 0));
+    await b.moveBy(const Offset(-40, 0));
+    await a.up();
+    await b.up();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(seeks, isEmpty);
   });
 }

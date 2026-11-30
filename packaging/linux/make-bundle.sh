@@ -20,6 +20,17 @@ flutter build linux --release
 
 [[ -x "$BUNDLE/orintube" ]] || { echo "no bundle at $BUNDLE" >&2; exit 1; }
 
+# Stamp the bundle with what it is.
+#
+# `pubspec.yaml` is the only place the version is written down; the RPM spec
+# compares this file with %{version}+%{release} and refuses to build when they
+# disagree, which is how a stale SOURCES tarball stops being shippable. Keep the
+# format `x.y.z+n` — the spec parses it literally.
+FULL="$(sed -n 's/^version:[[:space:]]*\(.*\)$/\1/p' "$ROOT/pubspec.yaml" | head -1 | tr -d '[:space:]')"
+[[ "$FULL" == *+* ]] || { echo "pubspec version lacks a +build suffix: '$FULL'" >&2; exit 1; }
+echo "$FULL" > "$BUNDLE/build-info"
+echo "stamped bundle: $FULL"
+
 mkdir -p "$RPMDIR/SOURCES"
 tar czf "$RPMDIR/SOURCES/orin-tube-$VERSION-linux-x64.tar.gz" -C "$BUNDLE" .
 cp "$ROOT/packaging/rpm/orin-tube.spec" "$RPMDIR/SPECS/" 2>/dev/null || {

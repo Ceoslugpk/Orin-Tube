@@ -4,6 +4,7 @@ import 'dart:math';
 import 'clients.dart';
 import 'cookies.dart';
 import 'http.dart';
+import 'trends.dart';
 import 'json_paths.dart';
 import 'models.dart';
 
@@ -709,6 +710,20 @@ class InnertubeClient {
     return (data[1] as List).whereType<String>().toList();
   }
 
+  /// Popular search terms for [geo] — the landing state of a search page.
+  ///
+  /// Not an InnerTube call: YouTube's `complete/search` answers `["",[]]` for an
+  /// empty query, so a "trending searches" list cannot come from it. The terms
+  /// come from Google Trends' daily RSS, which is a public feed and needs no
+  /// session. See [TrendingKeywords].
+  Future<List<String>> trendingKeywords({String? geo, int limit = 12}) =>
+      TrendingKeywords.fetch(
+        transport,
+        geo: geo ?? region,
+        locale: locale,
+        limit: limit,
+      );
+
   /// Channel landing page (Videos tab). Modern YouTube answers with
   /// `richItemRenderer → lockupViewModel`, not `videoRenderer` — verified
   /// 2026-11-27, see docs/CONTENT_PIPELINE.md §5.
@@ -722,11 +737,19 @@ class InnertubeClient {
       client: client,
     );
 
+    _throwOnAlert(json, 'channel ${_shortId(channelId)}');
+
     final meta = (firstOf(json, 'channelMetadataRenderer') as Map?)
             ?.cast<String, dynamic>() ??
         {};
+    // Three header shapes, newest first: pageHeaderViewModel (2025+),
+    // channelHeaderRenderer, and c4TabbedHeaderRenderer, which is what a live
+    // /browse with the Videos tab still answers with. Only the first two were
+    // read, so `avatar` came back empty on every channel page and the header
+    // fell back to a letter.
     final header = firstOf(json, 'pageHeaderViewModel') ??
-        firstOf(json, 'channelHeaderRenderer');
+        firstOf(json, 'channelHeaderRenderer') ??
+        firstOf(json, 'c4TabbedHeaderRenderer');
 
     // Channel headers are pageHeaderViewModel now: handle, subscriber count and
     // video count arrive as `metadataParts[].text.content`, not
@@ -887,6 +910,23 @@ class InnertubeClient {
 
   // ──────────────────────────────────────────────────────────── helpers ──
 
+  /// YouTube answers a dead or blocked channel with HTTP 200 and an
+  /// `alertRenderer` of type ERROR — "This channel does not exist." Treating
+  /// that as success produced a page with no name, no videos and a default
+  /// avatar, which looked like the app failing to fetch anything.
+  void _throwOnAlert(Object? json, String what) {
+    for (final alert in findAll(json, 'alertRenderer').whereType<Map>()) {
+      if (alert['type'] != 'ERROR') continue;
+      final text = readText(alert['text']);
+      throw InnertubeException(
+        text.isEmpty ? 'YouTube refused $what' : text,
+        404,
+      );
+    }
+  }
+
+  String _shortId(String id) => id.length > 10 ? '${id.substring(0, 10)}…' : id;
+
   String? _nextContinuation(Object? json) {
     for (final cmd in findAll(json, 'continuationCommand').whereType<Map>()) {
       final token = cmd['token'] as String?;
@@ -917,6 +957,7 @@ class InnertubeClient {
       isLive: (v['badges'] as List? ?? const []).any(
         (b) => jsonEncode(b).contains('LIVE'),
       ),
+      channelAvatar: _channelAvatarOf(v),
     );
   }
 
@@ -929,10 +970,40 @@ class InnertubeClient {
         .whereType<List>()
         .expand((e) => e)
         .whereType<Map>();
+    // A lockup's metadata rows are positional *by meaning*, not by index: on a
+    // channel's own Videos tab there is no channel name (you are on it), so
+    // `texts.first` is "14K views" — and the card then drew a circle with "1"
+    // in it, as if the channel were called "14K views". Sort them by what they
+    // say instead of by where they sit.
     final texts = rows
         .map((p) => readText(p['text']))
         .where((t) => t.isNotEmpty)
         .toList();
+    String? firstWhere(bool Function(String) test) {
+      for (final t in texts) {
+        if (test(t)) return t;
+      }
+      return null;
+    }
+
+    final viewsText = firstWhere((t) => t.toLowerCase().contains('view')) ??
+        (texts.length > 1 ? texts[1] : '');
+    final publishedText = firstWhere((t) {
+          final l = t.toLowerCase();
+          return l.contains('ago') ||
+              l.contains('streamed') ||
+              l.contains('premiere');
+        }) ??
+        (texts.length > 2 ? texts[2] : '');
+    final channelName = firstWhere((t) {
+          final l = t.toLowerCase();
+          return !l.contains('view') &&
+              !l.contains('ago') &&
+              !l.contains('streamed') &&
+              !l.contains('premiere') &&
+              !RegExp(r'^[\d\s.,KMB]+$').hasMatch(t);
+        }) ??
+        '';
     final badges = findAll(l, 'thumbnailBadgeViewModel')
         .whereType<Map>()
         .map((b) => b['text'] as String? ?? '')
@@ -941,13 +1012,62 @@ class InnertubeClient {
     return VideoItem(
       id: id,
       title: title,
-      channelName: texts.isNotEmpty ? texts.first : '',
-      channelId: '',
-      viewsText: texts.length > 1 ? texts[1] : '',
-      publishedText: texts.length > 2 ? texts[2] : '',
+      channelName: channelName,
+      channelId: _lockupChannelId(l),
+      viewsText: viewsText,
+      publishedText: publishedText,
       durationText: badges.isNotEmpty ? badges.first : '',
       thumbnail: pickThumbnail(l['contentImage']),
+      channelAvatar: _lockupAvatar(l),
     );
+  }
+
+  /// The channel logo on a `videoRenderer`.
+  ///
+  /// Three shapes exist in the wild and all three are cheap to read:
+  ///   · `channelThumbnailSupportedRenderers → …WithLinkRenderer → thumbnail`
+  ///     — search, subscription grids, the old home feed;
+  ///   · a bare `channelThumbnail` — mobile/compact surfaces;
+  ///   · `avatar` — appear alongside the byline on some search results.
+  String _channelAvatarOf(Map<String, dynamic> v) {
+    for (final node in [
+      firstOf(v['channelThumbnailSupportedRenderers'], 'thumbnail'),
+      v['channelThumbnail'],
+      v['avatar'],
+    ]) {
+      final url = pickThumbnail(node);
+      if (url.isNotEmpty) return url;
+    }
+    return '';
+  }
+
+  /// The channel logo on a `lockupViewModel` — the modern list row.
+  ///
+  /// It is buried under `metadata → lockupMetadataViewModel → image →
+  /// decoratedAvatarViewModel → avatar → avatarViewModel → image → sources`,
+  /// and `pickThumbnail` already understands `sources`.
+  String _lockupAvatar(Map<String, dynamic> l) {
+    final meta = (l['metadata'] as Map?)?['lockupMetadataViewModel'];
+    for (final node in [
+      firstOf(meta, 'decoratedAvatarViewModel'),
+      firstOf(meta, 'avatarViewModel'),
+      firstOf(l, 'decoratedAvatarViewModel'),
+    ]) {
+      final url = pickThumbnail(node);
+      if (url.isNotEmpty) return url;
+    }
+    return '';
+  }
+
+  /// A lockup's channel id — the first `browseEndpoint` that looks like a
+  /// channel. Without this, `channelId` was empty on every modern surface and
+  /// nothing could be resolved from the row.
+  String _lockupChannelId(Map<String, dynamic> l) {
+    for (final endpoint in findAll(l, 'browseEndpoint').whereType<Map>()) {
+      final id = endpoint['browseId'] as String? ?? '';
+      if (id.startsWith('UC')) return id;
+    }
+    return '';
   }
 }
 

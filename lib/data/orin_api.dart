@@ -112,12 +112,70 @@ class OrinApi {
   /// it must not need a restart or a second API object.
   Directory downloadRoot;
 
+  /// The single folder every download is written into: `<root>/Orin Tube`.
+  Directory get downloadFolder =>
+      Directory('${downloadRoot.path}/${core.downloadFolderName}');
+
   /// Points downloads at another folder, creating it if needed.
   Future<Directory> setDownloadRoot(String path) async {
     final dir = Directory(path);
     await dir.create(recursive: true);
     downloadRoot = dir;
     return dir;
+  }
+
+  /// Folds old per-channel download folders into [downloadFolder].
+  ///
+  /// Until round 19 a download was written to `<root>/<uploader>/…`, so a used
+  /// install has one folder per channel sitting next to the new single folder.
+  /// Leaving them there would keep the thing the user asked to remove visible on
+  /// disk, so the files are moved into `Orin Tube` and the emptied folders are
+  /// removed. Bounded on purpose: only direct children of the download root,
+  /// never `subtitles`/`thumbs`/the app folder, and a folder is only removed when
+  /// nothing is left in it. A file that already exists under the same name is
+  /// kept as `<name> (2).<ext>` rather than overwritten.
+  ///
+  /// Returns the number of files moved. Safe to call repeatedly.
+  Future<int> consolidateChannelFolders() async {
+    if (!await downloadRoot.exists()) return 0;
+    final target = downloadFolder;
+    var moved = 0;
+    try {
+      await for (final entry in downloadRoot.list(followLinks: false)) {
+        if (entry is! Directory) continue;
+        final name = entry.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
+        if (name == core.downloadFolderName ||
+            name == 'subtitles' ||
+            name == 'thumbs' ||
+            name.startsWith('.')) {
+          continue;
+        }
+        if (!await target.exists()) await target.create(recursive: true);
+        await for (final file in entry.list(followLinks: false)) {
+          if (file is! File) continue;
+          final fileName = file.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
+          // Only files this app wrote: a `[…id]` bracket pair before the dot.
+          if (!RegExp(r'\[[A-Za-z0-9_-]{11}\]\.').hasMatch(fileName)) continue;
+          var dest = File('${target.path}/$fileName');
+          var attempt = 2;
+          while (await dest.exists()) {
+            final dot = fileName.lastIndexOf('.');
+            final stem = dot > 0 ? fileName.substring(0, dot) : fileName;
+            final ext = dot > 0 ? fileName.substring(dot) : '';
+            dest = File('${target.path}/$stem ($attempt)$ext');
+            attempt++;
+          }
+          await file.rename(dest.path);
+          moved++;
+        }
+        if (await entry.list(followLinks: false).isEmpty) {
+          await entry.delete();
+        }
+      }
+    } on FileSystemException {
+      // A read-only or half-removed folder must not break a download.
+    }
+    return moved;
   }
 
   /// Ranged transfer engine. Injectable so a test can hand in a transport that
@@ -180,6 +238,7 @@ class OrinApi {
   /// open in a session, which reads as a bot wall but is not one.
   static const streamCacheTtl = Duration(minutes: 20);
   final Map<String, List<Video>> _related = {};
+  final Map<String, RelatedBundle> _relatedFeeds = {};
   final Map<String, List<core.SponsorSegment>> _sponsors = {};
 
   core.InnertubeClient get raw => client;
@@ -233,6 +292,44 @@ class OrinApi {
     }
   }
 
+  /// Popular search terms, cached for [trendingKeywordTtl].
+  ///
+  /// A search page asks for these every time it is opened empty, and the feed
+  /// changes once a day at best — so a per-process cache means opening search
+  /// ten times costs one request. The cache is keyed by region because the
+  /// Trends page lets the user switch it.
+  List<String>? _trendKeywords;
+  String _trendKeywordsRegion = '';
+  DateTime _trendKeywordsAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// How long a trending-keyword answer is trusted. Trends are daily; an hour
+  /// is generous and still means a stale list never survives a long session.
+  static const Duration trendingKeywordTtl = Duration(hours: 1);
+
+  /// Trending search terms for [geo] (`client.region` when null).
+  ///
+  /// Best-effort by design: an offline start, a blocked feed or a parse change
+  /// all produce an empty list, and the search page simply shows its field
+  /// without a trending section.
+  Future<List<String>> trendingKeywords({String? geo}) async {
+    final region = (geo ?? client.region).toUpperCase();
+    final fresh = _trendKeywords != null &&
+        region == _trendKeywordsRegion &&
+        DateTime.now().difference(_trendKeywordsAt) < trendingKeywordTtl;
+    if (fresh) return _trendKeywords!;
+    try {
+      final terms = await client.trendingKeywords(geo: region);
+      if (terms.isEmpty) return _trendKeywords ?? const [];
+      _trendKeywords = terms;
+      _trendKeywordsRegion = region;
+      _trendKeywordsAt = DateTime.now();
+      return terms;
+    } catch (e) {
+      debugPrint('trending keywords: $e');
+      return const [];
+    }
+  }
+
   Future<core.ChannelInfo> channel(String channelId, {String? page}) =>
       client.channel(channelId, continuation: page);
 
@@ -249,12 +346,49 @@ class OrinApi {
     return Video.fromItems(feed.videos);
   }
 
-  Future<List<Video>> related(String videoId, {bool refresh = false}) async {
-    if (!refresh && _related.containsKey(videoId)) return _related[videoId]!;
+  Future<List<Video>> related(String videoId, {bool refresh = false}) async =>
+      (await relatedFeed(videoId, refresh: refresh)).videos;
+
+  /// The up-next shelf *and* the owner block from the same response.
+  ///
+  /// The watch page needs both: the shelf for the list, and `videoOwnerRenderer`
+  /// for the channel row, which is where the channel's real logo lives. Asking
+  /// for them separately would be a second request for something already here.
+  Future<RelatedBundle> relatedFeed(
+    String videoId, {
+    bool refresh = false,
+  }) async {
+    final cached = _relatedFeeds[videoId];
+    if (!refresh && cached != null) return cached;
     final feed = await client.related(videoId);
-    final videos = Video.fromItems(feed.items);
-    _related[videoId] = videos;
-    return videos;
+    final bundle = RelatedBundle(
+      videos: Video.fromItems(feed.items),
+      ownerName: feed.ownerName,
+      ownerId: feed.ownerId,
+      ownerAvatar: feed.ownerAvatar,
+      nextPage: feed.nextPage,
+    );
+    _relatedFeeds[videoId] = bundle;
+    _related[videoId] = bundle.videos;
+    return bundle;
+  }
+
+  /// The next page of the up-next shelf.
+  ///
+  /// YouTube hands the shelf back a continuation at a time; the first response
+  /// carries about twenty videos, which on a tall window is the whole visible
+  /// list. The watch page asks for this when the sidebar nears its end, so the
+  /// recommendations keep coming instead of stopping dead.
+  ///
+  /// Paging does not touch the cache: the cached bundle is the *first* page, and
+  /// merging later pages into it would make a revisit open with a list the first
+  /// request never produced.
+  Future<RelatedBundle> relatedMore(String videoId, String continuation) async {
+    final feed = await client.related(videoId, continuation: continuation);
+    return RelatedBundle(
+      videos: Video.fromItems(feed.items),
+      nextPage: feed.nextPage,
+    );
   }
 
   Future<core.VideoDescription> description(String videoId) =>
@@ -534,6 +668,13 @@ class OrinApi {
     }
   }
 
+  /// One channel's uploads with absolute timestamps, for the new-upload check.
+  ///
+  /// Separate from [subscriptionVideos] because an alert needs to know *which*
+  /// channel posted, and the merged feed throws that away.
+  Future<List<core.RssVideo>> channelFeed(String channelId) =>
+      client.channelFeed(channelId);
+
   // ──────────────────────────────────────────────────────── subscription feed ──
 
   /// Newest uploads across the local subscription list.
@@ -642,7 +783,9 @@ class OrinApi {
     final res = await client.transport.openRange(Uri.parse(url));
     if (!res.ok) {
       throw core.InnertubeException(
-          'thumb HTTP ${res.statusCode}', res.statusCode,);
+        'thumb HTTP ${res.statusCode}',
+        res.statusCode,
+      );
     }
     final sink = file.openWrite();
     try {
@@ -659,8 +802,9 @@ class OrinApi {
 
   // ──────────────────────────────────────────────────────────────── downloads ──
 
-  /// Downloads both tracks next to each other under `<root>/<uploader>/`.
-  /// Returns the two files. Progress is the sum of both transfers.
+  /// Downloads both tracks next to each other in the app's one folder,
+  /// `<root>/Orin Tube/`. Returns the two files. Progress is the sum of both
+  /// transfers.
   Future<(File video, File audio)> download(
     core.StreamInfo info,
     int maxHeight, {
@@ -678,20 +822,29 @@ class OrinApi {
       );
     }
 
+    // Bring any per-channel leftovers from older builds over first, so the
+    // Downloads folder has one app folder after the first download of this
+    // build, not only for new files.
+    await consolidateChannelFolders();
+
+    // One folder for the whole app, created on demand. `create` is recursive and
+    // idempotent, so a first download on a machine that has never downloaded
+    // anything works without a separate setup step.
+    final folder = downloadFolder;
+    if (!await folder.exists()) await folder.create(recursive: true);
+
     final name = core.downloadFileName(
-      uploader: info.author,
       title: info.title,
       videoId: info.videoId,
       container: video.container,
     );
-    final videoFile = File('${downloadRoot.path}/$name');
+    final videoFile = File('${folder.path}/$name');
     final audioName = core.downloadFileName(
-      uploader: info.author,
       title: info.title,
       videoId: info.videoId,
       container: audio.container,
     );
-    final audioFile = File('${downloadRoot.path}/$audioName');
+    final audioFile = File('${folder.path}/$audioName');
 
     var vBytes = 0;
     var aBytes = 0;
@@ -724,4 +877,23 @@ class OrinApi {
     );
     return (vf, af);
   }
+}
+
+/// Up-next plus the watched video's owner — one /next request, two answers.
+class RelatedBundle {
+  const RelatedBundle({
+    required this.videos,
+    this.ownerName = '',
+    this.ownerId = '',
+    this.ownerAvatar = '',
+    this.nextPage,
+  });
+
+  final List<Video> videos;
+
+  /// The token for the next page of the shelf, or null at the end of it.
+  final String? nextPage;
+  final String ownerName;
+  final String ownerId;
+  final String ownerAvatar;
 }

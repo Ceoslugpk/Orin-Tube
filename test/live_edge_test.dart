@@ -23,9 +23,7 @@ void main() {
     expect(isBehindLiveEdgeAt(edge - kLiveEdgeThreshold, edge), isFalse);
     expect(
       isBehindLiveEdgeAt(
-        edge - kLiveEdgeThreshold - const Duration(seconds: 1),
-        edge,
-      ),
+          edge - kLiveEdgeThreshold - const Duration(seconds: 1), edge,),
       isTrue,
     );
   });
@@ -43,9 +41,7 @@ void main() {
 
   test('a position past the reported end is not behind', () {
     expect(
-      isBehindLiveEdgeAt(edge + const Duration(seconds: 4), edge),
-      isFalse,
-    );
+        isBehindLiveEdgeAt(edge + const Duration(seconds: 4), edge), isFalse,);
   });
 
   test('the engine and the chrome agree on the threshold', () {

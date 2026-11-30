@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:lt_core/lt_core.dart' show SearchFilter;
 
@@ -6,13 +8,11 @@ import '../../data/models.dart';
 import '../../data/session.dart';
 import '../../design/media_widgets.dart';
 import '../../design/skeleton.dart';
-import '../../design/orin_icon.dart';
 import '../../design/orin_icons.dart';
-import '../../design/orin_mark.dart';
 import '../../design/tokens.dart';
+import '../../app/header_bar.dart';
 import 'feed_filter_sheet.dart';
 import '../search/search_page.dart';
-import '../settings/settings_page.dart';
 import '../shorts/shorts_page.dart';
 import '../watch/watch_page.dart';
 
@@ -198,153 +198,100 @@ class _HomePageState extends State<HomePage> {
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    OrinSpace.x4,
-                    OrinSpace.x2,
-                    OrinSpace.x2,
-                    OrinSpace.x3,
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        // On a desktop the brand lives at the top of the rail,
-                        // the way it did in round 25, so the header is the
-                        // page's own name. On a phone there is no rail and the
-                        // lockup is the only identity on screen, so it stays.
-                        child: wide
-                            ? Text(
-                                'Home',
-                                style: OrinType.display.copyWith(fontSize: 30),
-                              )
-                            : OrinLockup(
-                                subtitle: _headerSubtitle(data),
-                                markSize: 26,
-                              ),
-                      ),
-                      if (wide) ...[
-                        _HeaderSearch(
-                          onOpen: (query) => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => SearchPage(
-                                initialQuery: query.isEmpty ? null : query,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: OrinSpace.x3),
-                      ],
-                      // deliberately not const — a canonicalised widget is
-                      // skipped when the parent rebuilds, which would leave the
-                      // tap closure pointing at a stale mode
-                      // ignore: prefer_const_constructors
-                      _ThemeToggle(),
-                      _IconButton(
-                        asset: OrinIcons.sliders,
-                        // Active filters get the accent colour, so a feed that
-                        // is hiding things never looks like a feed that lost them.
-                        highlight: FeedFilters.from(_library.settings).isActive,
-                        onTap: () async {
-                          await showFeedFilterSheet(context);
-                          if (mounted) _reload();
-                        },
-                      ),
-                      // On a desktop the search is a field in the header; the
-                      // icon stays for the widths where a field would not fit.
-                      if (!wide)
-                        _IconButton(
-                          asset: OrinIcons.search,
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => const SearchPage(),
-                            ),
-                          ),
-                        ),
-                      _IconButton(
-                        asset: OrinIcons.settings,
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const SettingsPage(),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: OrinSpace.x1),
-                      const _Avatar(),
-                    ],
-                  ),
+                // The app header, not a Home-only one: the same widget sits on
+                // the player page, so the search field and the actions do not
+                // move when a video opens. Feed filters ride along as a page
+                // action instead of being baked into the bar.
+                child: OrinHeaderBar(
+                  title: wide ? 'Home' : 'Orin Tube',
+                  subtitle: wide ? null : _headerSubtitle(data),
+                  // The one screen with nowhere to go back to.
+                  showBack: false,
+                  showFilters: true,
+                  actions: [
+                    OrinHeaderAction(
+                      asset: OrinIcons.sliders,
+                      // Active filters get the accent colour, so a feed that is
+                      // hiding things never looks like a feed that lost them.
+                      highlight: FeedFilters.from(_library.settings).isActive,
+                      tooltip: 'Feed filters',
+                      onTap: () async {
+                        await showFeedFilterSheet(context);
+                        if (mounted) _reload();
+                      },
+                    ),
+                  ],
                 ),
               ),
-              SliverToBoxAdapter(
-                child: SizedBox(
-                  height: 40,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: OrinSpace.x4),
-                    itemCount: _chips.length,
-                    separatorBuilder: (_, __) =>
-                        const SizedBox(width: OrinSpace.x2),
-                    itemBuilder: (context, i) {
-                      final on = _chips[i] == _chips[_chip];
-                      return GestureDetector(
-                        onTap: () {
-                          // Shorts is a destination, not a feed filter: the chip
-                          // opens the vertical player instead of re-loading Home.
-                          if (_chips[i] == 'Shorts') {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => const ShortsPage(),
-                              ),
-                            );
-                            return;
-                          }
-                          setState(() {
-                            _chip = i;
-                            _future = _load();
-                          });
-                        },
-                        child: AnimatedContainer(
-                          duration: OrinMotion.fast,
-                          curve: OrinMotion.out,
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            borderRadius:
-                                BorderRadius.circular(OrinRadius.pill),
-                            gradient: on ? OrinColor.brandGradient : null,
-                            color: on ? null : OrinColor.fillSoft,
-                            border: Border.all(
-                              color:
-                                  on ? Colors.transparent : OrinColor.glassEdge,
+              // The chip row and the grid used to touch: a 40 dp strip of pills
+              // sitting on the first row of thumbnails. SliverChipStrip owns the
+              // gap underneath.
+              SliverChipStrip(
+                children: [
+                  for (var i = 0; i < _chips.length; i++)
+                    GestureDetector(
+                      onTap: () {
+                        // Shorts is a destination, not a feed filter: the chip
+                        // opens the vertical player instead of re-loading Home.
+                        if (_chips[i] == 'Shorts') {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const ShortsPage(),
                             ),
-                            boxShadow: on
-                                ? [
-                                    BoxShadow(
-                                      color: OrinColor.brand1
-                                          .withValues(alpha: .6),
-                                      blurRadius: 22,
-                                      spreadRadius: -10,
-                                      offset: const Offset(0, 8),
-                                    ),
-                                  ]
-                                : null,
+                          );
+                          return;
+                        }
+                        setState(() {
+                          _chip = i;
+                          _future = _load();
+                        });
+                      },
+                      child: AnimatedContainer(
+                        duration: OrinMotion.fast,
+                        curve: OrinMotion.out,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(OrinRadius.pill),
+                          gradient: _chips[i] == _chips[_chip]
+                              ? OrinColor.brandGradient
+                              : null,
+                          color: _chips[i] == _chips[_chip]
+                              ? null
+                              : OrinColor.fillSoft,
+                          border: Border.all(
+                            color: _chips[i] == _chips[_chip]
+                                ? Colors.transparent
+                                : OrinColor.glassEdge,
                           ),
-                          child: Text(
-                            _chips[i],
-                            style: OrinType.caption.copyWith(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: on ? OrinColor.onBrand : OrinColor.ink2,
-                            ),
+                          boxShadow: _chips[i] == _chips[_chip]
+                              ? [
+                                  BoxShadow(
+                                    color:
+                                        OrinColor.brand1.withValues(alpha: .6),
+                                    blurRadius: 22,
+                                    spreadRadius: -10,
+                                    offset: const Offset(0, 8),
+                                  ),
+                                ]
+                              : null,
+                        ),
+                        child: Text(
+                          _chips[i],
+                          style: OrinType.caption.copyWith(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: _chips[i] == _chips[_chip]
+                                ? OrinColor.onBrand
+                                : OrinColor.ink2,
                           ),
                         ),
-                      );
-                    },
-                  ),
-                ),
+                      ),
+                    ),
+                ],
               ),
               if (snap.connectionState == ConnectionState.waiting)
-                const SliverSkeletonList(count: 4)
+                const SliverSkeletonGrid(count: 8)
               else if (data != null && data.error != null)
                 SliverToBoxAdapter(
                   child: ErrorState(
@@ -432,171 +379,3 @@ class _HomePageState extends State<HomePage> {
 
 /// Cycles Light → Dark → Night from anywhere in the app; the Settings page has
 /// the same control with labels, this is the one-tap version.
-class _ThemeToggle extends StatelessWidget {
-  const _ThemeToggle();
-
-  @override
-  Widget build(BuildContext context) {
-    // Subscribes on its own rather than relying on the parent: a const widget
-    // is skipped during parent rebuilds, so its closure would go stale.
-    return AnimatedBuilder(
-      animation: ThemeController.instance,
-      builder: (context, _) => _button(),
-    );
-  }
-
-  Widget _button() {
-    final theme = ThemeController.instance;
-    final (asset, next) = switch (theme.mode) {
-      OrinThemeMode.light => (OrinIcons.moon, OrinThemeMode.dark),
-      OrinThemeMode.dark => (OrinIcons.midnight, OrinThemeMode.night),
-      OrinThemeMode.night => (OrinIcons.sun, OrinThemeMode.light),
-    };
-    return Semantics(
-      button: true,
-      label: 'Theme: ${theme.mode.label}. Switch to ${next.label}.',
-      child: _IconButton(asset: asset, onTap: () => theme.setMode(next)),
-    );
-  }
-}
-
-class _IconButton extends StatelessWidget {
-  const _IconButton({
-    required this.asset,
-    required this.onTap,
-    this.highlight = false,
-  });
-
-  final String asset;
-  final VoidCallback onTap;
-
-  /// Draws the glyph in the accent colour — used by the filter button while a
-  /// filter is on.
-  final bool highlight;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: SizedBox(
-        width: 38,
-        height: 38,
-        child: Center(
-          child: OrinIcon(
-            asset,
-            size: 20,
-            color: highlight ? OrinColor.brand1 : null,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Avatar extends StatelessWidget {
-  const _Avatar();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 32,
-      height: 32,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: OrinColor.brandGradient,
-        border: Border.all(color: OrinColor.fillStrong),
-      ),
-      alignment: Alignment.center,
-      child: Text(
-        'OT',
-        style: TextStyle(
-          fontSize: 11.5,
-          fontWeight: FontWeight.w800,
-          color: OrinColor.onBrand,
-        ),
-      ),
-    );
-  }
-}
-
-/// A search field that belongs in the header on a wide window.
-///
-/// Typing is not the point: submitting opens the search page, which owns the
-/// results, the filters and the history. This is a door with a sign on it
-/// rather than a second search implementation.
-class _HeaderSearch extends StatefulWidget {
-  const _HeaderSearch({required this.onOpen});
-
-  final ValueChanged<String> onOpen;
-
-  @override
-  State<_HeaderSearch> createState() => _HeaderSearchState();
-}
-
-class _HeaderSearchState extends State<_HeaderSearch> {
-  final _controller = TextEditingController();
-  bool _focused = false;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 300,
-      height: 38,
-      child: AnimatedContainer(
-        duration: OrinMotion.fast,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(
-          color: OrinColor.fillSoft,
-          borderRadius: BorderRadius.circular(OrinRadius.pill),
-          border: Border.all(
-            color: _focused ? OrinColor.brand1 : OrinColor.glassEdge,
-          ),
-        ),
-        child: Row(
-          children: [
-            OrinIcon(
-              OrinIcons.search,
-              size: 15,
-              color: _focused ? OrinColor.brand1 : OrinColor.ink3,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Focus(
-                onFocusChange: (v) => setState(() => _focused = v),
-                child: TextField(
-                  controller: _controller,
-                  textInputAction: TextInputAction.search,
-                  style: OrinType.caption.copyWith(
-                    fontSize: 12.5,
-                    color: OrinColor.ink,
-                  ),
-                  cursorColor: OrinColor.brand1,
-                  cursorHeight: 14,
-                  decoration: InputDecoration(
-                    isDense: true,
-                    border: InputBorder.none,
-                    hintText: 'Search',
-                    hintStyle: OrinType.caption.copyWith(
-                      fontSize: 12.5,
-                      color: OrinColor.ink3,
-                    ),
-                  ),
-                  onSubmitted: (value) {
-                    widget.onOpen(value.trim());
-                    _controller.clear();
-                  },
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}

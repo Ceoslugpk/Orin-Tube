@@ -30,8 +30,7 @@ void main() {
     });
 
     test('height locks to the picture plus its caption strip', () {
-      expect(
-          miniHeightFor(320), closeTo(320 * 9 / 16 + miniCaptionHeight, .01));
+      expect(miniHeightFor(320), closeTo(320 * 9 / 16 + miniCaptionHeight, .01));
     });
   });
 
@@ -49,8 +48,7 @@ void main() {
       expect(miniWidthAllowed(miniMaxWidth + 1), isFalse);
     });
 
-    test(
-        'a window narrower than the minimum still clamps to something legal '
+    test('a window narrower than the minimum still clamps to something legal '
         'and is then fitted by clampMiniRect', () {
       final narrow = const Size(240, 900);
       final r = clampMiniRect(miniDefaultRect(narrow), narrow);

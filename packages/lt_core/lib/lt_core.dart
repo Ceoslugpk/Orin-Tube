@@ -16,3 +16,4 @@ export 'src/json_paths.dart';
 export 'src/models.dart';
 export 'src/sha256.dart';
 export 'src/sponsorblock.dart';
+export 'src/trends.dart';

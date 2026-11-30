@@ -44,12 +44,8 @@ void main() {
       final r = DeArrowClient.pickBranding({
         'titles': [
           {'title': 'Popular', 'original': false, 'votes': 40},
-          {
-            'title': 'Moderator approved',
-            'original': false,
-            'votes': 1,
-            'locked': true
-          },
+          {'title': 'Moderator approved', 'original': false, 'votes': 1,
+            'locked': true},
         ],
       });
       expect(r.title, 'Moderator approved');

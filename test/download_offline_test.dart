@@ -73,13 +73,8 @@ void main() {
   DownloadQueue build() => DownloadQueue(
         library: library,
         resolve: (id) async => infoWithChapters(id),
-        fetch: (
-          info,
-          height,
-          onProgress,
-          isCancelled, {
-          audioQuality = '',
-        }) async {
+        fetch: (info, height, onProgress, isCancelled,
+            {audioQuality = '',}) async {
           final v = File('${tmp.path}/${info.videoId}.webm');
           final a = File('${tmp.path}/${info.videoId}.m4a');
           await v.writeAsString('video');
@@ -129,13 +124,8 @@ void main() {
     final queue = DownloadQueue(
       library: library,
       resolve: (id) async => infoWithChapters(id),
-      fetch: (
-        info,
-        height,
-        onProgress,
-        isCancelled, {
-        audioQuality = '',
-      }) async {
+      fetch: (info, height, onProgress, isCancelled,
+          {audioQuality = '',}) async {
         final v = File('${tmp.path}/${info.videoId}.webm');
         final a = File('${tmp.path}/${info.videoId}.m4a');
         await v.writeAsString('video');

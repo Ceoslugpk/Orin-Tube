@@ -32,7 +32,7 @@ class OrinGlass extends StatefulWidget {
     this.padding = EdgeInsets.zero,
     this.radius,
     this.fill,
-    this.sweep = true,
+    this.sweep = false,
     this.renderer = GlassRenderer.backdrop,
     this.onTap,
   });
@@ -47,7 +47,13 @@ class OrinGlass extends StatefulWidget {
   /// Overrides the tier tint — the tab bar needs a darker, more legible fill.
   final Gradient? fill;
 
-  /// Animated specular highlight. Automatically off for reduce-motion.
+  /// Animated specular highlight — **off by default**.
+  ///
+  /// It repeats forever on every surface that opts in, and a repeating
+  /// AnimationController forces its whole subtree to repaint for as long as the
+  /// app is open. Twelve glass chips and a header were enough to keep the
+  /// compositor busy with nothing happening on screen. It is still available for
+  /// a surface that wants it; it is no longer the price of a glass panel.
   final bool sweep;
 
   final GlassRenderer renderer;
@@ -65,31 +71,44 @@ class _OrinGlassState extends State<OrinGlass> {
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final radius = BorderRadius.circular(widget.radius ?? widget.tier.radius);
 
-    Widget material = ClipRRect(
-      borderRadius: radius,
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(
-          sigmaX: widget.tier.blur,
-          sigmaY: widget.tier.blur,
-          tileMode: TileMode.clamp,
-        ),
-        child: DecoratedBox(
+    // A light-mode card is opaque paper. Blurring the backdrop underneath it
+    // earns nothing and costs a lot: the card is 100 % white, so the blur only
+    // smears the aurora's edges into a dirty diagonal streak along the panel.
+    final frosted = !OrinColor.isLight;
+
+    Widget sheet(Widget child) => DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: radius,
             border: Border.all(color: OrinColor.glassEdge),
             gradient: widget.fill ?? widget.tier.fillFor(OrinColor.palette),
           ),
-          child: Stack(
-            children: [
-              if (widget.sweep && !reduceMotion)
-                const Positioned.fill(
-                  child: IgnorePointer(child: _SpecularSweep()),
-                ),
-              Padding(padding: widget.padding, child: widget.child),
-            ],
-          ),
-        ),
+          child: child,
+        );
+
+    final decorated = sheet(
+      Stack(
+        children: [
+          if (widget.sweep && !reduceMotion && !OrinColor.isLight)
+            const Positioned.fill(
+              child: IgnorePointer(child: _SpecularSweep()),
+            ),
+          Padding(padding: widget.padding, child: widget.child),
+        ],
       ),
+    );
+
+    Widget material = ClipRRect(
+      borderRadius: radius,
+      child: frosted
+          ? BackdropFilter(
+              filter: ui.ImageFilter.blur(
+                sigmaX: widget.tier.blur,
+                sigmaY: widget.tier.blur,
+                tileMode: TileMode.clamp,
+              ),
+              child: decorated,
+            )
+          : decorated,
     );
 
     // Shadow lives outside the clip so it is not cut off by the rounded corners.

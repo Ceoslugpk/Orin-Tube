@@ -1,58 +1,141 @@
-import 'package:lt_core/lt_core.dart' as core;
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:lt_core/lt_core.dart' as core;
 import 'package:media_kit_video/media_kit_video.dart' as mk;
 
-import '../../data/playback_host.dart';
 import '../../data/session.dart';
-import '../../data/playback_queue.dart';
+import '../../data/playback_host.dart';
+import '../../data/playback_launcher.dart';
+import '../../data/stream_recovery.dart';
 import '../../data/player_engine.dart';
+import '../../data/playback_queue.dart';
 import '../../design/orin_glass.dart';
 import '../../design/orin_icon.dart';
 import '../../design/orin_icons.dart';
+import '../../design/orin_overlays.dart';
 import '../../design/tokens.dart';
 import 'mini_player_geometry.dart';
 import 'watch_page.dart';
 
-/// The clock the mini player shows: `m:ss`, `h:mm:ss`.
-///
-/// The same shape as the watch page's, because the two are read one after the
-/// other on the same video and a card that says `0:07` next to a bar that says
-/// `00:07` looks like two different players.
-String miniPlayerClock(Duration d) {
-  final seconds = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-  final minutes = d.inMinutes.remainder(60);
-  if (d.inHours > 0) {
-    return '${d.inHours}:${minutes.toString().padLeft(2, '0')}:$seconds';
-  }
-  return '$minutes:$seconds';
-}
-
-/// How long the video is, from whichever source knows.
-///
-/// mpv reports no duration for the audio clock of a DASH stream, and a card
-/// with `--:--` on a ten-minute video looks broken — so the extracted stream
-/// info is the fallback, exactly as the watch page does it.
-Duration totalOf(PlayerEngine engine, core.StreamInfo? info) {
-  final fromEngine = engine.duration;
-  if (fromEngine > Duration.zero) return fromEngine;
-  final seconds = info?.durationSeconds ?? 0;
-  return seconds > 0 ? Duration(seconds: seconds) : Duration.zero;
-}
-
-/// The mini player: the same `VideoController` the watch page was using, painted
-/// in a small glass card that floats above the tab bar.
+/// The mini player: the same `PlayerEngine` the watch page was using, painted in
+/// a small glass card that floats over the app.
 ///
 /// It is deliberately *not* a second player. The engine keeps running, so audio
-/// never stutters when the page is dismissed, and picking the card up reopens the
-/// watch page at the current position (history is already written).
+/// never stutters when the page is dismissed, and expanding reopens the watch
+/// page **on the same engine, at the same position** — nothing is resolved,
+/// nothing buffers, nothing restarts.
 ///
-/// The card is the brief's mini player: thumbnail or live picture, title,
-/// channel, elapsed and total, previous / play-pause / next, expand, close. A
-/// flick away closes it; a tap anywhere on the picture expands.
-class MiniPlayer extends StatelessWidget {
-  const MiniPlayer({super.key, required this.onOpen});
+/// The card behaves like a desktop floating player rather than a widget:
+///
+/// * **position** — dropped anywhere, snapped to the nearest corner or edge on
+///   release, remembered across videos and restarts, and pulled back inside the
+///   window when the window shrinks;
+/// * **size** — resized from the bottom-left grip with the 16:9 locked, within a
+///   minimum and a maximum;
+/// * **hover** — the transport, close and expand appear under the pointer, while
+///   a thin progress line stays visible always, so a hidden-control player still
+///   says where it is;
+/// * **click vs drag** — a press that does not move is play/pause, a press that
+///   moves is a window move; the distinction is a distance, not a timing trick.
+@visibleForTesting
+String miniPlayerClock(Duration d) {
+  final h = d.inHours;
+  final m = d.inMinutes.remainder(60).toString().padLeft(h > 0 ? 2 : 1, '0');
+  final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+  return h > 0 ? '$h:$m:$s' : '$m:$s';
+}
+
+/// How many pixels a press may travel before it is a drag, not a click.
+const double miniDragSlop = 5;
+
+class MiniPlayer extends StatefulWidget {
+  const MiniPlayer({
+    super.key,
+    required this.onOpen,
+    this.onFullscreen,
+    this.bottomInset = 0,
+  });
 
   final VoidCallback onOpen;
+
+  /// Expand straight into fullscreen. Null falls back to [onOpen].
+  final VoidCallback? onFullscreen;
+
+  /// Room at the bottom of the window that the card must not cover — the phone
+  /// tab bar.
+  final double bottomInset;
+
+  @override
+  State<MiniPlayer> createState() => _MiniPlayerState();
+
+  static void openWatch(BuildContext context) => _expand(context, false);
+
+  static void openFullscreen(BuildContext context) => _expand(context, true);
+
+  /// Expand into the watch page **without touching playback**.
+  ///
+  /// This used to `engine.close()` before pushing, which stopped the audio and
+  /// made the page resolve the stream again — a restart and a buffer where the
+  /// whole point was continuity. The page adopts the running engine instead
+  /// (see `WatchPage._load`), so expanding is a widget swap.
+  static void _expand(BuildContext context, bool fullscreen) {
+    final host = PlaybackHost.instance;
+    final id = host.info?.videoId;
+    if (id == null) return;
+    final at = host.engine?.position ?? Duration.zero;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => WatchPage(
+          videoId: id,
+          // Only used when the page has to open the stream itself; when it
+          // adopts the running one the position is already right.
+          startAt: at > Duration.zero ? at : null,
+          initialFullscreen: fullscreen,
+        ),
+      ),
+    );
+  }
+
+  /// "I" from anywhere: show the mini player, or put it back on the watch page.
+  static void toggle(BuildContext context) {
+    if (!PlaybackHost.instance.isActive) return;
+    openWatch(context);
+  }
+}
+
+class _MiniPlayerState extends State<MiniPlayer> {
+  /// The card's rect in this window, or null before the first layout.
+  Rect? _rect;
+
+  /// Live drag state for the *window move*.
+  Offset? _dragStart;
+  Offset? _dragOrigin;
+  bool _moved = false;
+
+  double _resizeStartWidth = 0;
+  double _resizeStartDx = 0;
+
+  bool _hover = false;
+
+  /// A completed video shows its own overlay instead of the transport.
+  bool _finished = false;
+  Timer? _finishTimer;
+
+  /// The video id the card has already re-resolved once for.
+  ///
+  /// The card holds a URL that was resolved when playback started, and on a long
+  /// watch that URL simply ages out — the overlay then showed mpv's raw words,
+  /// "video: Failed to open https://rr2---sn-….googlevideo.com/videoplayback?
+  /// expire=…", because the retry lived only on the watch page. Now the card
+  /// retries itself, once per video, and only then admits defeat.
+  String? _retriedFor;
+
+  @override
+  void dispose() {
+    _finishTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -61,429 +144,842 @@ class MiniPlayer extends StatelessWidget {
       builder: (context, _) {
         final host = PlaybackHost.instance;
         final engine = host.engine;
-        // Visibility follows the *info*, not the engine: closing the card keeps
-        // the engine (it is the app's only video output) and drops the info.
         if (engine == null || host.info == null) {
           // Still a Positioned, so the parent Stack keeps sizing to its fill.
           return const Positioned(left: 0, top: 0, child: SizedBox.shrink());
         }
-
-        final info = host.info!;
-        final size = MediaQuery.sizeOf(context);
-        final total = totalOf(engine, info);
-        final position = engine.position;
-
-        // A phone does not want a floating window: it wants a bar along the
-        // bottom, out of the way of the content and under the thumb. Below this
-        // width the card becomes one — picture, title, transport, close, in a
-        // single 56 dp row.
-        if (size.width < miniBarWidth) {
-          return Positioned(
-            left: 8,
-            right: 8,
-            bottom: 8,
-            child: MiniPlayerBar(
-              info: info,
-              position: position,
-              total: total,
-              playing: engine.isPlaying,
-              onOpen: onOpen,
-              onPlayPause: () {
-                engine.toggle();
-                PlaybackHost.instance.refresh();
-              },
-              onNext: _playNext,
-              onPrevious: _playPrevious,
-              onClose: () => PlaybackHost.instance.dismiss(),
-              thumbnail: host.thumbnail,
-              live: engine.controller,
-            ),
-          );
-        }
-
-        // A desktop card is yours to place: drag it, let it snap to a corner,
-        // resize it from the bottom-left grip. The arithmetic is
-        // `mini_player_geometry.dart`; `_FloatingCard` is the pointer and
-        // the memory.
-        return _FloatingCard(
-          child: OrinGlass(
-            tier: OrinGlassTier.md,
-            radius: OrinRadius.md,
-            sweep: false,
-            padding: EdgeInsets.zero,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(OrinRadius.md),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  GestureDetector(
-                    onTap: onOpen,
-                    child: AspectRatio(
-                      aspectRatio: 16 / 9,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          const ColoredBox(color: Colors.black),
-                          if (engine.controller != null)
-                            mk.Video(
-                              controller: engine.controller!,
-                              controls: null,
-                            )
-                          else if (host.thumbnail.isNotEmpty)
-                            Image.network(
-                              host.thumbnail,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) =>
-                                  const ColoredBox(color: Colors.black),
-                            ),
-                          // No play disc over the picture: the card now has a
-                          // real transport row, and a second play button that
-                          // does not play is a control that lies. A tap on the
-                          // picture still opens the page.
-                        ],
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 6, 4, 4),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: GestureDetector(
-                                onTap: onOpen,
-                                behavior: HitTestBehavior.opaque,
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      info.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: OrinType.caption.copyWith(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: OrinColor.ink,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 1),
-                                    Row(
-                                      children: [
-                                        Flexible(
-                                          child: Text(
-                                            info.author,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: OrinType.caption.copyWith(
-                                              fontSize: 10,
-                                              color: OrinColor.ink3,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          miniPlayerClock(position),
-                                          style: OrinType.numeric.copyWith(
-                                            fontSize: 9.5,
-                                            color: OrinColor.ink3,
-                                          ),
-                                        ),
-                                        Text(
-                                          ' / ',
-                                          style: OrinType.numeric.copyWith(
-                                            fontSize: 9.5,
-                                            color: OrinColor.ink3,
-                                          ),
-                                        ),
-                                        Text(
-                                          total > Duration.zero
-                                              ? miniPlayerClock(total)
-                                              : '--:--',
-                                          style: OrinType.numeric.copyWith(
-                                            fontSize: 9.5,
-                                            color: OrinColor.ink3,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            _MiniButton(
-                              icon: OrinIcons.x,
-                              tooltip: 'Close player',
-                              onTap: () => PlaybackHost.instance.dismiss(),
-                            ),
-                          ],
-                        ),
-                        // The transport the brief asks for: prev / play-pause /
-                        // next, then the way back to the full page.
-                        Row(
-                          children: [
-                            _MiniButton(
-                              icon: OrinIcons.prev,
-                              tooltip: 'Previous video',
-                              // Dead, not missing: a button that comes and
-                              // goes makes the pill jump about under a thumb.
-                              enabled: PlaybackQueue.instance.previous != null,
-                              onTap: _playPrevious,
-                            ),
-                            _MiniButton(
-                              icon: engine.isPlaying
-                                  ? OrinIcons.pause
-                                  : OrinIcons.play,
-                              tooltip: engine.isPlaying ? 'Pause' : 'Play',
-                              onTap: () {
-                                engine.toggle();
-                                PlaybackHost.instance.refresh();
-                              },
-                            ),
-                            _MiniButton(
-                              icon: OrinIcons.next,
-                              tooltip: 'Next video',
-                              enabled: PlaybackQueue.instance.next != null,
-                              onTap: _playNext,
-                            ),
-                            const Spacer(),
-                            _MiniButton(
-                              icon: OrinIcons.fullscreen,
-                              tooltip: 'Open the player',
-                              onTap: onOpen,
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
+        return AnimatedBuilder(
+          animation: engine,
+          builder: (context, __) => _build(context, host, engine),
         );
       },
     );
   }
 
-  static void _playNext() {
-    final node = PlaybackQueue.instance.next;
-    final host = PlaybackHost.instance;
-    if (node == null || host.info == null) return;
-    PlaybackQueue.instance.setCurrent(node.videoId);
-    host.refresh();
-  }
-
-  static void _playPrevious() {
-    final node = PlaybackQueue.instance.previous;
-    final host = PlaybackHost.instance;
-    if (node == null || host.info == null) return;
-    PlaybackQueue.instance.setCurrent(node.videoId);
-    host.refresh();
-  }
-
-  /// Opens the watch page for whatever the mini player is holding.
-  static void openWatch(BuildContext context) {
-    final host = PlaybackHost.instance;
+  /// Answers a stale link the way the watch page does, without a page.
+  ///
+  /// Cheap to call on every frame: it does nothing unless the engine actually
+  /// carries a stale-link failure for a video this card has not retried yet.
+  void _retryStaleLink(BuildContext context, PlaybackHost host, PlayerEngine engine) {
+    if (!isStaleStreamLink(engine.error)) return;
     final id = host.info?.videoId;
-    if (id == null) return;
-    final engine = host.release();
-    if (engine != null) {
-      engine.close();
-      engine.dispose();
-    }
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => WatchPage(videoId: id)),
-    );
+    if (id == null || _retriedFor == id) return;
+    _retriedFor = id;
+    recordStaleLinkRetry(where: 'mini player', error: engine.error);
+    // Deferred out of the build phase: showing a toast and re-opening the
+    // engine both touch listeners, and neither is allowed mid-build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!context.mounted) return;
+      showOrinToast(context, staleLinkToast);
+      unawaited(_playFromQueue(context, id, host.thumbnail, refresh: true));
+    });
   }
-}
 
-/// The desktop card, placed by hand.
-///
-/// The card used to be pinned to the bottom-right at a fixed width, which is
-/// fine until the thing it covers is the thing you are reading. Now it can be
-/// dragged — and snaps into a corner it is let go near — resized from the grip
-/// in its bottom-left, and put back where it was the next time the app starts.
-/// The arithmetic is `mini_player_geometry.dart`; this class is the pointer and
-/// the memory, and the memory is three numbers in [OrinSettings].
-///
-/// Dragging moves the card instead of closing it. A *flick* still closes it: the
-/// gesture a phone player taught people, and a card that ignores it is a card
-/// that will not go away.
-class _FloatingCard extends StatefulWidget {
-  const _FloatingCard({required this.child});
-
-  final Widget child;
-
-  @override
-  State<_FloatingCard> createState() => _FloatingCardState();
-}
-
-class _FloatingCardState extends State<_FloatingCard> {
-  Rect? _rect;
-  Size _window = Size.zero;
-
-  /// Where the resize started, and where the pointer was when it did: a grip
-  /// resize is measured from the corner it grabbed, not from the last frame, or
-  /// the card grows exponentially while the finger moves at a constant speed.
-  Rect? _resizeStart;
-  double _resizeAnchor = 0;
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _build(BuildContext context, PlaybackHost host, PlayerEngine engine) {
+    _retryStaleLink(context, host, engine);
     final window = MediaQuery.sizeOf(context);
-    final rect = _place(window);
-    return Positioned.fromRect(
-      rect: rect,
-      child: GestureDetector(
-        onPanUpdate: (d) {
-          final current = _rect;
-          if (current == null) return;
-          setState(() {
-            _rect = clampMiniRect(
-              current.translate(d.delta.dx, d.delta.dy),
-              window,
-            );
-          });
-        },
-        onPanEnd: (d) => _settle(d, window),
-        child: Stack(
-          children: [
-            Positioned.fill(child: widget.child),
-            Positioned(left: 0, bottom: 0, child: _grip(window)),
-          ],
+    final rect = _rect ??= _restored(window);
+    // A window that shrank under the card,or a tab bar that appeared: the card
+    // is pulled back inside rather than left half off the screen.
+    final placed = clampMiniRect(rect, window, bottomInset: widget.bottomInset);
+    if (placed != rect) {
+      // Assign during build on purpose: no animation, no extra frame, and it
+      // writes only the in-memory rect (the saved position stays as the user
+      // left it, so growing the window again puts the card back).
+      _rect = placed;
+    }
+
+    final finished = engine.isCompleted || _finished;
+    if (engine.isCompleted && !_finished) {
+      _onCompleted(engine);
+    }
+
+    return Positioned(
+      left: placed.left,
+      top: placed.top,
+      width: placed.width,
+      height: placed.height,
+      child: TweenAnimationBuilder<double>(
+        // A card that appears at full size is a card that pops into existence.
+        tween: Tween(begin: 0.94, end: 1),
+        duration: OrinMotion.base,
+        curve: OrinMotion.out,
+        builder: (context, scale, child) =>
+            Transform.scale(scale: scale, child: child),
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: AnimatedOpacity(
+            // Idle and playing, the card dims a touch: it is a player you are
+            // listening to, not a window you are looking at.
+            opacity: _hover || !engine.isPlaying ? 1 : 0.94,
+            duration: OrinMotion.base,
+            child: _card(context, host, engine, placed, finished),
+          ),
         ),
       ),
     );
   }
 
-  /// The current rectangle, seeded from the remembered one on the first frame
-  /// and pulled back inside the window whenever the window shrinks.
-  Rect _place(Size window) {
-    final current = _rect;
-    if (current != null && window == _window) return current;
-    _window = window;
-    if (current != null) return _rect = clampMiniRect(current, window);
-    final (left, top, width) = _savedGeometry;
-    return _rect = miniRestoredRect(
+  Rect _restored(Size window) {
+    // A widget test (or a very early frame) has no library yet; the default
+    // corner is the correct answer then, not a crash.
+    if (!Session.ready) {
+      return miniDefaultRect(window, bottomInset: widget.bottomInset);
+    }
+    final s = Session.library.settings;
+    return miniRestoredRect(
       window,
-      left: left,
-      top: top,
-      width: width,
+      left: s.miniLeft,
+      top: s.miniTop,
+      width: s.miniWidth,
+      bottomInset: widget.bottomInset,
     );
   }
 
-  /// Let go: snap to a corner if it is close enough, or stay put, then remember.
-  void _settle(DragEndDetails d, Size window) {
-    final rect = _rect;
-    if (rect == null) return;
-    final v = d.velocity.pixelsPerSecond;
-    // Fast and sideways means "go away". A drag into a corner ends slow, so
-    // this does not fight placement.
-    if (v.dx.abs() >= 700 && v.dy.abs() < 400) {
-      PlaybackHost.instance.dismiss();
+  void _onCompleted(PlayerEngine engine) {
+    setState(() => _finished = true);
+    // Autoplay-next, when the queue has one and the user asked for it: the card
+    // advances by itself after the same countdown the watch page uses. With no
+    // next, the replay overlay simply stays.
+    final next = PlaybackQueue.instance.next;
+    if (next == null || !Session.ready) return;
+    if (!Session.library.settings.autoplayNext) return;
+    final seconds = Session.library.settings.autoplayCountdown;
+    _finishTimer?.cancel();
+    _finishTimer = Timer(Duration(seconds: seconds < 1 ? 1 : seconds), () {
+      if (mounted) {
+        unawaited(_playFromQueue(context, next.videoId, next.thumbnail));
+      }
+    });
+  }
+
+  // ─────────────────────────────────────────────────────────────── gestures ──
+
+  void _onDragStart(DragStartDetails d) {
+    final r = _rect;
+    if (r == null) return;
+    _dragStart = d.globalPosition;
+    _dragOrigin = r.topLeft;
+    _moved = false;
+  }
+
+  void _onDragUpdate(DragUpdateDetails d) {
+    final start = _dragStart;
+    final origin = _dragOrigin;
+    if (start == null || origin == null) return;
+    final delta = d.globalPosition - start;
+    if (!_moved && delta.distance < miniDragSlop) return;
+    _moved = true;
+    final window = MediaQuery.sizeOf(context);
+    final r = _rect!;
+    final next = Rect.fromLTWH(
+      (origin.dx + delta.dx),
+      (origin.dy + delta.dy),
+      r.width,
+      r.height,
+    );
+    setState(
+      () =>
+          _rect = clampMiniRect(next, window, bottomInset: widget.bottomInset),
+    );
+  }
+
+  void _onDragEnd(DragEndDetails d) {
+    final start = _dragStart;
+    _dragStart = null;
+    _dragOrigin = null;
+    final moved = _moved;
+    _moved = false;
+    if (!moved) {
+      // A press that did not move: play/pause, the way clicking a video does
+      // everywhere. Opening the full page is the expand button's job.
+      final engine = PlaybackHost.instance.engine;
+      if (engine != null) {
+        unawaited(engine.toggle());
+        PlaybackHost.instance.refresh();
+      }
       return;
     }
-    final at = snapMiniOffset(rect, window);
-    setState(() {
-      _rect = Rect.fromLTWH(at.dx, at.dy, rect.width, rect.height);
-    });
+    final window = MediaQuery.sizeOf(context);
+    final r = _rect;
+    if (r == null || start == null) return;
+    final snapped = snapMiniOffset(
+      r,
+      window,
+      bottomInset: widget.bottomInset,
+    );
+    setState(() => _rect = r.shift(snapped - r.topLeft));
     _persist();
   }
 
-  Widget _grip(Size window) => MouseRegion(
-        cursor: SystemMouseCursors.resizeUpLeftDownRight,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          // 22 dp of corner is a target a mouse can find without aiming, and it
-          // sits under the caption strip rather than over the picture.
-          child: SizedBox(
-            width: 22,
-            height: 22,
-            child: CustomPaint(
-              painter: _GripPainter(OrinColor.ink3),
-            ),
-          ),
-          onPanStart: (d) {
-            _resizeStart = _rect;
-            _resizeAnchor = d.globalPosition.dx;
-          },
-          onPanUpdate: (d) {
-            final start = _resizeStart;
-            if (start == null) return;
-            setState(() {
-              _rect = resizeMiniRect(
-                start,
-                d.globalPosition.dx - _resizeAnchor,
-                window,
-              );
-            });
-          },
-          onPanEnd: (_) {
-            _resizeStart = null;
-            _persist();
-          },
-          onPanCancel: () => _resizeStart = null,
-        ),
-      );
-
-  /// The remembered rectangle, or the "never placed" sentinel. Reading settings
-  /// is guarded: a widget test and the first frame before the library has booted
-  /// both have none, and a card that cannot be placed is worse than a card in
-  /// the default corner.
-  (double, double, double) get _savedGeometry {
-    try {
-      final settings = Session.library.settings;
-      return (settings.miniLeft, settings.miniTop, settings.miniWidth);
-    } catch (_) {
-      return (-1, -1, 0);
-    }
+  void _onResizeStart(DragStartDetails d) {
+    _resizeStartWidth = _rect?.width ?? 0;
+    _resizeStartDx = d.globalPosition.dx;
   }
 
+  void _onResizeUpdate(DragUpdateDetails d) {
+    final r = _rect;
+    final window = MediaQuery.sizeOf(context);
+    if (r == null) return;
+    // Absolute, not incremental: a drag that runs into the maximum and comes
+    // back must not have accumulated a phantom width.
+    final width = clampMiniWidth(
+      _resizeStartWidth - (d.globalPosition.dx - _resizeStartDx),
+    );
+    setState(
+      () => _rect = clampMiniRect(
+        Rect.fromLTWH(r.right - width, r.top, width, miniHeightFor(width)),
+        window,
+        bottomInset: widget.bottomInset,
+      ),
+    );
+  }
+
+  void _onResizeEnd(DragEndDetails d) => _persist();
+
+  /// Remembers where the card is, through the same settings object as every
+  /// other preference — so it survives videos, tabs and restarts.
   void _persist() {
-    final rect = _rect;
-    if (rect == null) return;
-    try {
-      final settings = Session.library.settings;
-      Session.library.updateSettings(
-        settings.copyWith(
-          miniLeft: rect.left,
-          miniTop: rect.top,
-          miniWidth: rect.width,
+    final r = _rect;
+    if (r == null) return;
+    Session.library.updateSettings(
+      Session.library.settings.copyWith(
+        miniLeft: r.left,
+        miniTop: r.top,
+        miniWidth: r.width,
+      ),
+    );
+  }
+
+  // ────────────────────────────────────────────────────────────────── chrome ──
+
+  Widget _card(
+    BuildContext context,
+    PlaybackHost host,
+    PlayerEngine engine,
+    Rect placed,
+    bool finished,
+  ) {
+    final queue = PlaybackQueue.instance;
+    final prev = queue.previous;
+    final next = queue.next;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(OrinRadius.md),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: _hover ? .46 : .32),
+            blurRadius: _hover ? 28 : 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      // Opaque, not glass over the whole card.
+      //
+      // The glass tier blurs what is *behind* it, which on a floating video is
+      // the page: a blurred copy of the feed was being painted over the picture,
+      // so the frame looked washed out and the page showed through it. The
+      // picture needs a solid backing; the glass stays on the chrome, where a
+      // little of the page showing through is the point.
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(OrinRadius.md),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: OrinColor.bg1.withValues(alpha: .97),
+            borderRadius: BorderRadius.circular(OrinRadius.md),
+            border: Border.all(color: OrinColor.glassEdge),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onDoubleTap: widget.onOpen,
+                      onPanStart: _onDragStart,
+                      onPanUpdate: _onDragUpdate,
+                      onPanEnd: _onDragEnd,
+                      child: const ColoredBox(color: Colors.black),
+                    ),
+                    _picture(engine, host),
+                    // Legibility for anything drawn on the frame.
+                    const IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Color(0x66000000),
+                              Color(0x00000000),
+                              Color(0x99000000),
+                            ],
+                            stops: [0, .35, 1],
+                          ),
+                        ),
+                      ),
+                    ),
+                    // The thin line that never hides. Bottom of the picture, so
+                    // it reads as "this is how far in you are" rather than as a
+                    // control you have to find.
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: _ThinProgress(engine: engine, info: host.info),
+                    ),
+                    // Hover controls.
+                    AnimatedOpacity(
+                      opacity: _hover || !engine.isPlaying ? 1 : 0,
+                      duration: OrinMotion.fast,
+                      child: IgnorePointer(
+                        ignoring: !(_hover || !engine.isPlaying),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (!finished)
+                              Center(
+                                child: OrinGlass(
+                                  tier: OrinGlassTier.sm,
+                                  radius: OrinRadius.pill,
+                                  sweep: false,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 2,
+                                    vertical: 1,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      _MiniButton(
+                                        icon: OrinIcons.prev,
+                                        onTap: prev == null
+                                            ? null
+                                            : () => unawaited(
+                                                  _playFromQueue(
+                                                    context,
+                                                    prev.videoId,
+                                                    prev.thumbnail,
+                                                  ),
+                                                ),
+                                        tooltip: 'Previous in queue',
+                                        size: 15,
+                                      ),
+                                      if (engine.isBuffering)
+                                        const Padding(
+                                          padding: EdgeInsets.all(7),
+                                          child: SizedBox(
+                                            width: 16,
+                                            height: 16,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 1.6,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                        )
+                                      else
+                                        _MiniButton(
+                                          icon: engine.isPlaying
+                                              ? OrinIcons.pause
+                                              : OrinIcons.play,
+                                          onTap: () {
+                                            unawaited(engine.toggle());
+                                            PlaybackHost.instance.refresh();
+                                          },
+                                          tooltip: engine.isPlaying
+                                              ? 'Pause'
+                                              : 'Play',
+                                          size: 19,
+                                        ),
+                                      _MiniButton(
+                                        icon: OrinIcons.next,
+                                        onTap: next == null
+                                            ? null
+                                            : () => unawaited(
+                                                  _playFromQueue(
+                                                    context,
+                                                    next.videoId,
+                                                    next.thumbnail,
+                                                  ),
+                                                ),
+                                        tooltip: 'Next in queue',
+                                        size: 15,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            Positioned(
+                              right: 4,
+                              top: 4,
+                              child: _circle(
+                                icon: OrinIcons.fullscreen,
+                                tooltip: 'Fullscreen',
+                                onTap: widget.onFullscreen ?? widget.onOpen,
+                                size: 12,
+                              ),
+                            ),
+                            Positioned(
+                              right: 34,
+                              top: 4,
+                              child: _circle(
+                                icon: OrinIcons.expand,
+                                tooltip: 'Open player (double-click)',
+                                onTap: widget.onOpen,
+                                size: 12,
+                              ),
+                            ),
+                            Positioned(
+                              right: 64,
+                              top: 4,
+                              child: _circle(
+                                icon: OrinIcons.x,
+                                tooltip: 'Close player',
+                                onTap: () => unawaited(
+                                  PlaybackHost.instance.stop(),
+                                ),
+                                size: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (finished)
+                      _FinishedOverlay(
+                        hasNext: next != null,
+                        autoplay: Session.ready &&
+                            Session.library.settings.autoplayNext,
+                        seconds: Session.ready
+                            ? Session.library.settings.autoplayCountdown
+                            : 5,
+                        onReplay: () {
+                          _finishTimer?.cancel();
+                          setState(() => _finished = false);
+                          unawaited(engine.seek(Duration.zero));
+                          unawaited(engine.play());
+                        },
+                        onNext: next == null
+                            ? null
+                            : () {
+                                _finishTimer?.cancel();
+                                setState(() => _finished = false);
+                                unawaited(
+                                  _playFromQueue(
+                                    context,
+                                    next.videoId,
+                                    next.thumbnail,
+                                  ),
+                                );
+                              },
+                        onOpen: widget.onOpen,
+                      ),
+                    if (engine.error != null)
+                      _ErrorOverlay(
+                        message: engine.error!,
+                        onRetry: () {
+                          // Reopen the same video in the same engine: the card
+                          // has no page to reload, so this is the reload — and
+                          // it asks for a newly resolved stream, because the old
+                          // URL is the thing that failed.
+                          final id = host.info?.videoId;
+                          if (id != null) {
+                            _retriedFor = id;
+                            unawaited(
+                              _playFromQueue(
+                                context,
+                                id,
+                                host.thumbnail,
+                                refresh: true,
+                              ),
+                            );
+                          }
+                        },
+                        onClose: () => unawaited(PlaybackHost.instance.stop()),
+                      ),
+                    // The resize grip: bottom-left, 16 dp, only while hovered so
+                    // it never eats a click meant for the picture.
+                    if (_hover)
+                      Positioned(
+                        left: 0,
+                        bottom: 0,
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.resizeLeftRight,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onPanStart: _onResizeStart,
+                            onPanUpdate: _onResizeUpdate,
+                            onPanEnd: _onResizeEnd,
+                            child: SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CustomPaint(
+                                painter: _GripPainter(),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              SizedBox(
+                height: miniCaptionHeight,
+                child: _Caption(
+                  title: host.title,
+                  subtitle: host.subtitle,
+                  position: engine.position,
+                  total: totalOf(engine, host.info),
+                  onTap: widget.onOpen,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _picture(PlayerEngine engine, PlaybackHost host) {
+    final controller = engine.controller;
+    if (controller != null && !engine.isCompleted) {
+      return IgnorePointer(
+        child: mk.Video(controller: controller, controls: null),
+      );
+    }
+    if (host.thumbnail.isNotEmpty) {
+      return IgnorePointer(
+        child: Image.network(
+          host.thumbnail,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => const ColoredBox(color: Colors.black),
         ),
       );
-    } catch (_) {
-      // No library to write to: the card keeps its place for this run only.
+    }
+    return const ColoredBox(color: Colors.black);
+  }
+
+  Widget _circle({
+    required String icon,
+    required String tooltip,
+    required VoidCallback onTap,
+    double size = 12,
+  }) =>
+      OrinGlass(
+        tier: OrinGlassTier.sm,
+        radius: OrinRadius.pill,
+        sweep: false,
+        padding: EdgeInsets.zero,
+        child:
+            _MiniButton(icon: icon, onTap: onTap, tooltip: tooltip, size: size),
+      );
+
+  /// Swaps the mini player onto another video, in place.
+  ///
+  /// The engine is the app's only engine, so this is a stream swap: the card
+  /// never leaves, and there is no page to return from. A failure is said out
+  /// loud rather than left as a silent black card.
+  static Future<void> _playFromQueue(
+    BuildContext context,
+    String videoId,
+    String thumbnail, {
+    bool refresh = false,
+  }) async {
+    final host = PlaybackHost.instance;
+    final e = host.engine;
+    if (e == null) return;
+    try {
+      final info = await launchInEngine(e, videoId, refresh: refresh);
+      if (info == null) throw StateError('this video has no playable stream');
+      PlaybackQueue.instance.setCurrent(videoId);
+      host.adopt(e, info: info, thumbnail: thumbnail);
+    } catch (err) {
+      if (context.mounted) showOrinToast(context, 'Could not play that: $err');
     }
   }
 }
 
-/// Three ticks out of the bottom-left corner: the shape a resize grip has had
-/// since the first window manager, and the only affordance the card needs.
+/// The always-on progress line: 2 dp of brand over 2 dp of film, at the bottom
+/// edge of the picture.
+class _ThinProgress extends StatelessWidget {
+  const _ThinProgress({required this.engine, required this.info});
+
+  final PlayerEngine engine;
+  final core.StreamInfo? info;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = totalOf(engine, info);
+    final fraction = total > Duration.zero
+        ? (engine.position.inMilliseconds / total.inMilliseconds)
+            .clamp(0.0, 1.0)
+        : 0.0;
+    return SizedBox(
+      height: 2,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ColoredBox(color: Colors.white.withValues(alpha: .18)),
+          FractionallySizedBox(
+            alignment: Alignment.centerLeft,
+            widthFactor: fraction,
+            child: ColoredBox(color: OrinColor.brand1),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Caption extends StatelessWidget {
+  const _Caption({
+    required this.title,
+    required this.subtitle,
+    required this.position,
+    required this.total,
+    required this.onTap,
+  });
+
+  final String title;
+  final String subtitle;
+  final Duration position;
+  final Duration total;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: OrinType.caption.copyWith(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: OrinColor.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: OrinType.caption.copyWith(
+                        fontSize: 10,
+                        color: OrinColor.ink3,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              // The clock, always: a 2 dp line says "somewhere in the middle",
+              // a number says how much is left. `--:--` when the length is not
+              // known, because a fake 0:00 is a lie about a broken duration.
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    miniPlayerClock(position),
+                    style: OrinType.numeric.copyWith(
+                      fontSize: 10,
+                      color: OrinColor.ink3,
+                    ),
+                  ),
+                  Text(
+                    ' / ',
+                    style: OrinType.numeric.copyWith(
+                      fontSize: 10,
+                      color: OrinColor.ink3.withValues(alpha: .6),
+                    ),
+                  ),
+                  Text(
+                    total > Duration.zero ? miniPlayerClock(total) : '--:--',
+                    style: OrinType.numeric.copyWith(
+                      fontSize: 10,
+                      color: OrinColor.ink3,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+}
+
+/// "It ended": replay, or the next one, or open the page and decide there.
+class _FinishedOverlay extends StatelessWidget {
+  const _FinishedOverlay({
+    required this.hasNext,
+    required this.autoplay,
+    required this.seconds,
+    required this.onReplay,
+    required this.onNext,
+    required this.onOpen,
+  });
+
+  final bool hasNext;
+  final bool autoplay;
+  final int seconds;
+  final VoidCallback onReplay;
+  final VoidCallback? onNext;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+        color: const Color(0xC7101012),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _MiniButton(
+                    icon: OrinIcons.replay,
+                    onTap: onReplay,
+                    tooltip: 'Replay',
+                    size: 18,
+                  ),
+                  if (onNext != null)
+                    _MiniButton(
+                      icon: OrinIcons.next,
+                      onTap: onNext,
+                      tooltip: 'Play next',
+                      size: 18,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                onNext != null && autoplay
+                    ? 'Next in ${seconds}s'
+                    : (onNext != null ? 'Up next' : 'Finished'),
+                style: OrinType.caption.copyWith(
+                  fontSize: 10,
+                  color: Colors.white.withValues(alpha: .82),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+}
+
+/// "Something went wrong": what, and the two things that can help.
+class _ErrorOverlay extends StatelessWidget {
+  const _ErrorOverlay({
+    required this.message,
+    required this.onRetry,
+    required this.onClose,
+  });
+
+  final String message;
+  final VoidCallback onRetry;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+        color: const Color(0xE6101012),
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  OrinIcon(
+                    OrinIcons.warning,
+                    size: 14,
+                    color: OrinColor.danger,
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      message,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: OrinType.caption.copyWith(
+                        fontSize: 10,
+                        color: Colors.white.withValues(alpha: .9),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _MiniButton(
+                    icon: OrinIcons.replay,
+                    onTap: onRetry,
+                    tooltip: 'Try again',
+                    size: 16,
+                  ),
+                  _MiniButton(
+                    icon: OrinIcons.x,
+                    onTap: onClose,
+                    tooltip: 'Close player',
+                    size: 14,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+}
+
 class _GripPainter extends CustomPainter {
-  const _GripPainter(this.color);
-
-  final Color color;
-
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = color
+      ..color = Colors.white.withValues(alpha: .55)
       ..strokeWidth = 1.4
       ..strokeCap = StrokeCap.round;
-    for (final inset in const [5.0, 9.0, 13.0]) {
+    // Three short lines in the corner, the way a resize grip looks everywhere.
+    for (var i = 0; i < 3; i++) {
+      final d = 5.0 + i * 4;
       canvas.drawLine(
-        Offset(inset, size.height - 3),
-        Offset(3, size.height - inset),
+        Offset(d, size.height - 1),
+        Offset(0, size.height - d),
         paint,
       );
     }
   }
 
   @override
-  bool shouldRepaint(_GripPainter oldDelegate) => oldDelegate.color != color;
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// How long the current video is, preferring the engine's own answer and falling
+/// back to the stream info — the same precedence the watch page's progress bar
+/// uses, so the two surfaces can never disagree about the length of a video.
+@visibleForTesting
+Duration totalOf(PlayerEngine engine, [core.StreamInfo? info]) {
+  if (engine.duration > Duration.zero) return engine.duration;
+  final seconds = info?.durationSeconds ?? engine.info?.durationSeconds ?? 0;
+  return Duration(seconds: seconds);
 }
 
 class _MiniButton extends StatelessWidget {
@@ -491,186 +987,36 @@ class _MiniButton extends StatelessWidget {
     required this.icon,
     required this.onTap,
     this.tooltip,
-    this.enabled = true,
+    this.size = 15,
   });
 
   final String icon;
-  final VoidCallback onTap;
+
+  /// Null disables the button — previous/next with an empty queue, or either one
+  /// at the end of the queue.
+  final VoidCallback? onTap;
   final String? tooltip;
-
-  /// False when the action has nowhere to go. The colour is the state: white on
-  /// the card's dark glass when it works, and a dim ink when it does not.
-  final bool enabled;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-        button: true,
-        label: tooltip,
-        enabled: enabled,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: enabled ? onTap : null,
-          child: Padding(
-            padding: const EdgeInsets.all(7),
-            child: OrinIcon(
-              icon,
-              size: 15,
-              color: enabled ? Colors.white : OrinColor.ink3,
-            ),
-          ),
-        ),
-      );
-}
-
-/// Below this width the mini player is a bar, not a card.
-const double miniBarWidth = 640;
-
-/// The phone mini player: one row along the bottom of the app.
-///
-/// It carries exactly what the brief asks of it — picture, title, play/pause,
-/// close — plus previous and next, which is the difference between a mini
-/// player you can drive and one you have to open to use.
-class MiniPlayerBar extends StatelessWidget {
-  const MiniPlayerBar({
-    super.key,
-    required this.info,
-    required this.position,
-    required this.total,
-    required this.playing,
-    required this.onOpen,
-    required this.onPlayPause,
-    required this.onClose,
-    required this.thumbnail,
-    this.onNext,
-    this.onPrevious,
-    this.live,
-  });
-
-  final core.StreamInfo info;
-  final Duration position;
-  final Duration total;
-  final bool playing;
-  final VoidCallback onOpen;
-  final VoidCallback onPlayPause;
-  final VoidCallback onClose;
-  final String thumbnail;
-  final VoidCallback? onNext;
-  final VoidCallback? onPrevious;
-
-  /// The live picture, when there is a controller to paint it with.
-  final mk.VideoController? live;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      // Swipe the bar away to close, like every phone player.
-      onVerticalDragEnd: (d) {
-        if (d.velocity.pixelsPerSecond.dy.abs() >= 300) onClose();
-      },
-      onHorizontalDragEnd: (d) {
-        if (d.velocity.pixelsPerSecond.dx.abs() >= 700) onClose();
-      },
-      child: OrinGlass(
-        key: const ValueKey('mini-player-bar'),
-        tier: OrinGlassTier.md,
-        radius: OrinRadius.md,
-        sweep: false,
-        padding: EdgeInsets.zero,
-        child: SizedBox(
-          height: 56,
-          child: Row(
-            children: [
-              GestureDetector(
-                onTap: onOpen,
-                behavior: HitTestBehavior.opaque,
-                child: ClipRRect(
-                  borderRadius: const BorderRadius.horizontal(
-                    left: Radius.circular(OrinRadius.md),
-                  ),
-                  child: SizedBox(
-                    width: 76,
-                    height: 56,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        const ColoredBox(color: Colors.black),
-                        if (live case final controller?)
-                          mk.Video(controller: controller, controls: null)
-                        else if (thumbnail.isNotEmpty)
-                          Image.network(
-                            thumbnail,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) =>
-                                const ColoredBox(color: Colors.black),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: GestureDetector(
-                  onTap: onOpen,
-                  behavior: HitTestBehavior.opaque,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        info.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: OrinType.caption.copyWith(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: OrinColor.ink,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        total > Duration.zero
-                            ? '${miniPlayerClock(position)} / '
-                                '${miniPlayerClock(total)} · ${info.author}'
-                            : '${miniPlayerClock(position)} · ${info.author}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: OrinType.numeric.copyWith(
-                          fontSize: 10,
-                          color: OrinColor.ink3,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              _MiniButton(
-                icon: OrinIcons.prev,
-                tooltip: 'Previous video',
-                enabled: onPrevious != null,
-                onTap: onPrevious ?? () {},
-              ),
-              _MiniButton(
-                icon: playing ? OrinIcons.pause : OrinIcons.play,
-                tooltip: playing ? 'Pause' : 'Play',
-                onTap: onPlayPause,
-              ),
-              _MiniButton(
-                icon: OrinIcons.next,
-                tooltip: 'Next video',
-                enabled: onNext != null,
-                onTap: onNext ?? () {},
-              ),
-              _MiniButton(
-                icon: OrinIcons.x,
-                tooltip: 'Close player',
-                onTap: onClose,
-              ),
-              const SizedBox(width: 4),
-            ],
+    final enabled = onTap != null;
+    final button = GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: SizedBox(
+        width: 30,
+        height: 30,
+        child: Center(
+          child: OrinIcon(
+            icon,
+            size: size,
+            color: enabled ? Colors.white : Colors.white.withValues(alpha: .35),
           ),
         ),
       ),
     );
+    if (tooltip == null) return button;
+    return Tooltip(message: tooltip!, child: button);
   }
 }

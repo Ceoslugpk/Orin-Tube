@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 /// | key | action |
 /// |---|---|
 /// | `space` / `k` | play-pause |
-/// | `←` `→` | −5 s / +5 s |
+/// | `←` `→` | −5 s / +5 s (the fine step) |
 /// | `j` `l` | −10 s / +10 s |
 /// | `↑` `↓` | volume ±5 % |
 /// | `m` | mute |
@@ -15,7 +15,10 @@ import 'package:material_ui/material_ui.dart';
 /// | `c` | subtitles |
 /// | `t` | theatre (desktop two-pane) |
 /// | `s` | sleep timer |
+/// | `shift+.` `shift+,` | faster / slower by one rung |
+/// | `i` | mini player |
 /// | `0`–`9` | jump to 0–90 % |
+/// | `home` `end` | start / the last five seconds |
 /// | `esc` | leave fullscreen / pop |
 abstract final class PlayerKeys {
   static const playPause = <ShortcutActivator>[
@@ -52,6 +55,23 @@ abstract final class PlayerKeys {
   static const captions = <ShortcutActivator>[
     SingleActivator(LogicalKeyboardKey.keyC),
   ];
+
+  /// `Shift + .` and `Shift + ,` — the speed rungs.
+  static const speedUp = <ShortcutActivator>[
+    SingleActivator(LogicalKeyboardKey.period, shift: true),
+    // The shifted symbol, which is what a real X11 layout reports.
+    SingleActivator(LogicalKeyboardKey.greater),
+  ];
+  static const speedDown = <ShortcutActivator>[
+    SingleActivator(LogicalKeyboardKey.comma, shift: true),
+    SingleActivator(LogicalKeyboardKey.less),
+  ];
+
+  /// `i` — the mini player.
+  static const miniPlayer = <ShortcutActivator>[
+    SingleActivator(LogicalKeyboardKey.keyI),
+  ];
+
   static const sleep = <ShortcutActivator>[
     SingleActivator(LogicalKeyboardKey.keyS),
   ];

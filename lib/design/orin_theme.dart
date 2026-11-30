@@ -20,13 +20,33 @@ import 'package:material_ui/material_ui.dart';
 enum OrinThemeMode {
   light('Light', Brightness.light),
   dark('Dark', Brightness.dark),
-  night('Night', Brightness.dark);
+
+  /// Reserved, and **not offered anywhere in the UI**: a third "Night" option
+  /// asked the user to make a choice they cannot see the consequences of on a
+  /// non-OLED screen. Kept as an enum member only so an older `library.json`
+  /// that says `night` still parses; [normalize] folds it into [dark].
+  night('Dark', Brightness.dark);
 
   const OrinThemeMode(this.label, this.brightness);
   final String label;
   final Brightness brightness;
 
   bool get isLight => this == OrinThemeMode.light;
+
+  /// The only two modes the app offers.
+  static const choices = <OrinThemeMode>[light, dark];
+
+  /// Maps anything stored by an older build onto one of the two real modes.
+  static OrinThemeMode normalize(OrinThemeMode mode) =>
+      mode == OrinThemeMode.night ? OrinThemeMode.dark : mode;
+
+  static OrinThemeMode fromName(String? name) {
+    final raw = OrinThemeMode.values.firstWhere(
+      (m) => m.name == name,
+      orElse: () => OrinThemeMode.dark,
+    );
+    return normalize(raw);
+  }
 }
 
 /// One accent = three gradient stops plus a legible foreground.
@@ -197,6 +217,37 @@ class OrinPalette {
         stops: const [0, .52, 1],
       );
 
+  /// WCAG relative contrast between two opaque colours.
+  static double contrast(Color a, Color b) {
+    final la = a.computeLuminance();
+    final lb = b.computeLuminance();
+    final hi = la > lb ? la : lb;
+    final lo = la > lb ? lb : la;
+    return (hi + .05) / (lo + .05);
+  }
+
+  /// Drag [c] toward [ink] until it reads at [ratio] against [on].
+  ///
+  /// Light mode cannot reuse the accent stops a dark theme paints with: a
+  /// mint `#37E0C8` icon on white is 1.6:1, i.e. invisible. Darkening the stop
+  /// keeps the accent recognisable while making it legible as *ink* — which is
+  /// how the same field is used for progress fills, check marks and small
+  /// labels, not only as a fill behind white text.
+  static Color legible(Color c, Color on, Color ink, {double ratio = 4.6}) {
+    if (contrast(c, on) >= ratio) return c;
+    var lo = 0.0;
+    var hi = 1.0;
+    for (var i = 0; i < 24; i++) {
+      final mid = (lo + hi) / 2;
+      if (contrast(Color.lerp(c, ink, mid)!, on) >= ratio) {
+        hi = mid;
+      } else {
+        lo = mid;
+      }
+    }
+    return Color.lerp(c, ink, hi)!;
+  }
+
   static OrinPalette forSpec(OrinThemeMode mode, OrinAccent accent) {
     final spec = accent.spec;
     final b1 = spec.stops[0];
@@ -246,6 +297,8 @@ class OrinPalette {
           glyph: const Color(0xFFEAF6FF),
         );
 
+      // Not reachable through the UI (see OrinThemeMode.night); the branch is
+      // kept so a stored 'night' still paints as true black if it ever loads.
       case OrinThemeMode.night:
         // True black: OLED pixels off, aurora dimmed, glass tints cut back.
         return OrinPalette(
@@ -289,44 +342,81 @@ class OrinPalette {
         );
 
       case OrinThemeMode.light:
+        // A light page needs a *canvas*, not four shades of white. The page is
+        // a cool paper grey, raised surfaces are pure white, and the accent is
+        // re-derived for ink use — otherwise every brand-coloured icon, check
+        // and progress fill is a pastel smear on white.
+        const canvas = Color(0xFFEDEDF2);
+        const inkSolid = Color(0xFF121016);
+        // Mono is the default accent, and on a light page its ramp has to be
+        // *ink* — the exact inverse of the white ramp it paints on black. Left
+        // as pastel stops dragged just past the contrast threshold it became a
+        // flat mid-grey: grey pill, white label, no gradient, no punch.
+        //
+        // Colour accents keep their identity, but every stop is re-derived so
+        // it works as ink (icons, progress, small labels) *and* as a fill with
+        // white on top.
+        final Color l1;
+        final Color l2;
+        final Color l3;
+        if (mono) {
+          l1 = const Color(0xFF141414);
+          l2 = const Color(0xFF242424);
+          l3 = const Color(0xFF3C3C3C);
+        } else {
+          final anchor = legible(b2, canvas, inkSolid);
+          l2 = anchor;
+          l1 = legible(Color.lerp(anchor, inkSolid, .45)!, canvas, inkSolid);
+          l3 = legible(
+            Color.lerp(anchor, const Color(0xFFFFFFFF), .22)!,
+            canvas,
+            inkSolid,
+          );
+        }
         return OrinPalette(
           mode: mode,
           accent: accent,
-          bg0: const Color(0xFFF4F3F7),
+          bg0: canvas,
           bg1: const Color(0xFFFFFFFF),
-          bg2: const Color(0xFFE9E8EF),
+          bg2: const Color(0xFFE3E3EA),
           plate: const Color(0xFF0A1418),
-          ink: const Color(0xFF14121A),
-          ink2: const Color(0xB314121A),
-          ink3: const Color(0x7A14121A),
-          glassEdge: const Color(0x1F14121A),
-          glassTop: const Color(0xE6FFFFFF),
-          glassBottom: const Color(0xCCF2F1F6),
-          fillSoft: const Color(0x0A14121A),
-          fillMid: const Color(0x14141210),
-          fillStrong: const Color(0x2614121A),
-          sweep: const Color(0x66FFFFFF),
+          ink: inkSolid,
+          ink2: const Color(0xCC121016),
+          ink3: const Color(0x99121016),
+          glassEdge: const Color(0x14121016),
+          glassTop: const Color(0xFAFFFFFF),
+          glassBottom: const Color(0xF4F8F8FB),
+          fillSoft: const Color(0x0A121016),
+          fillMid: const Color(0x12121016),
+          fillStrong: const Color(0x24121016),
+          sweep: const Color(0x33FFFFFF),
           scrim: const Color(0x66000000),
-          onBrand: spec.onBrand,
-          brand1: b1,
-          brand2: b2,
-          brand3: b3,
-          mint: const Color(0xFF23A88F),
-          violet: const Color(0xFF7A4DFF),
-          warn: const Color(0xFFB07708),
-          danger: const Color(0xFFD1364B),
-          // On a light page the aurora has to be a wash, not a spotlight.
+          // The accent now reads at 4.6:1 on the canvas, so the thing drawn on
+          // top of it is white ink — the same rule the dark theme inverts.
+          onBrand: const Color(0xFFFFFFFF),
+          brand1: l1,
+          brand2: l2,
+          brand3: l3,
+          mint: const Color(0xFF17836F),
+          violet: const Color(0xFF6A3CE0),
+          warn: const Color(0xFF8F5E00),
+          danger: const Color(0xFFC01F35),
+          // A white wash, not black haze: grey blobs behind white cards read as
+          // dirt, light ones read as light.
+          // Only a hint. A stronger white wash lifted the canvas from
+          // #EDEDF2 to #F6F6F9 and left white cards with nothing to sit on —
+          // the page looked like paper somebody had breathed on.
           auroraAqua: mono
-              ? const Color(0x0F000000)
-              : Color(b1.toARGB32() & 0x00FFFFFF | 0x1F000000),
+              ? const Color(0x14FFFFFF)
+              : Color(b1.toARGB32() & 0x00FFFFFF | 0x12FFFFFF),
           auroraAzure: mono
-              ? const Color(0x0A000000)
-              : Color(b2.toARGB32() & 0x00FFFFFF | 0x33000000),
+              ? const Color(0x0FFFFFFF)
+              : Color(b2.toARGB32() & 0x00FFFFFF | 0x0FFFFFFF),
           auroraViolet: mono
-              ? const Color(0x08000000)
-              : Color(b3.toARGB32() & 0x00FFFFFF | 0x38000000),
+              ? const Color(0x0AFFFFFF)
+              : Color(b3.toARGB32() & 0x00FFFFFF | 0x0AFFFFFF),
           auroraMagenta:
-              mono ? const Color(0x06000000) : const Color(0x1AE86BD8),
+              mono ? const Color(0x08FFFFFF) : const Color(0x0FFFFFFF),
           glyph: const Color(0xFF0A1418),
         );
     }

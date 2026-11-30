@@ -3,11 +3,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/feed_filters.dart';
 import '../../data/models.dart';
 import '../../data/playback_queue.dart';
+import '../../app/header_bar.dart';
 import '../../data/session.dart';
 import '../../design/media_widgets.dart';
 import '../../design/skeleton.dart';
 import '../../design/orin_icons.dart';
 import '../../design/tokens.dart';
+import '../../design/orin_overlays.dart';
 import '../watch/watch_page.dart';
 import '../settings/groups_page.dart';
 import 'feed_filter_sheet.dart';
@@ -17,7 +19,14 @@ import 'feed_filter_sheet.dart';
 /// Built from per-channel RSS feeds because that is the only surface YouTube
 /// exposes with absolute timestamps — see docs/CONTENT_PIPELINE.md §5.
 class SubscriptionsPage extends StatefulWidget {
-  const SubscriptionsPage({super.key});
+  const SubscriptionsPage({super.key, this.embedded = false});
+
+  /// True when this is one section of the Library rather than a page of its own.
+  ///
+  /// Embedded it draws no header — the Library's header already says where you
+  /// are — and it does not try to be the whole screen with a trailing 120 dp of
+  /// breathing room, which exists to clear the phone tab bar.
+  final bool embedded;
 
   @override
   State<SubscriptionsPage> createState() => _SubscriptionsPageState();
@@ -112,30 +121,19 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(
-                OrinSpace.x4,
-                OrinSpace.x3,
-                OrinSpace.x4,
-                OrinSpace.x2,
-              ),
-              child: Row(
-                children: [
-                  Text(
-                    'Subscriptions',
-                    style: OrinType.display.copyWith(fontSize: 30),
-                  ),
-                  const Spacer(),
-                  if (Session.library.subscriptions.isNotEmpty)
-                    Text(
-                      '${Session.library.subscriptions.length}',
-                      style: OrinType.numeric.copyWith(color: OrinColor.ink3),
-                    ),
-                ],
+          if (!widget.embedded)
+            SliverToBoxAdapter(
+              // Shared header, so landing here from the player does not change
+              // the type size, the search field or which buttons exist.
+              child: OrinHeaderBar(
+                title: 'Subscriptions',
+                subtitle: Session.library.subscriptions.isEmpty
+                    ? null
+                    : '${Session.library.subscriptions.length} channels',
+                showFilters: true,
+                actions: const [],
               ),
             ),
-          ),
           if (Session.library.groups.isNotEmpty)
             SliverToBoxAdapter(
               child: Padding(
@@ -187,7 +185,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
               ),
             ),
           if (_loading)
-            const SliverSkeletonList(count: 4)
+            const SliverSkeletonGrid(count: 8)
           else if (_error != null)
             SliverToBoxAdapter(
               child: ErrorState(
@@ -226,13 +224,10 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
               ),
               onQueue: (v) {
                 final next = queueVideo(v);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      next ? 'Playing next: ${v.title}' : 'Added to queue',
-                    ),
-                    behavior: SnackBarBehavior.floating,
-                  ),
+                showOrinToast(
+                  context,
+                  next ? 'Playing next: ${v.title}' : 'Added to queue',
+                  asset: OrinIcons.queue,
                 );
               },
             ),

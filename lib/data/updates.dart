@@ -20,6 +20,19 @@ class Updates {
   /// Matches `pubspec.yaml`'s `version:` field.
   static const String version = '0.1.0';
 
+  /// The build number — the `+N` in `pubspec.yaml`.
+  ///
+  /// It exists because the release number is how you tell two installs apart.
+  /// For fifteen rounds this app said "Orin Tube 0.1.0" no matter which build was
+  /// installed, so after installing a new one there was no way to see that
+  /// anything had changed — which is a bad thing for a release to be unable to
+  /// answer, and the first question anyone asks when a fix "does not work".
+  /// `test/updates_test.dart` reads `pubspec.yaml` and fails if the two drift.
+  static const int build = 35;
+
+  /// What the About row shows: a version you can compare against a download.
+  static String get label => '$version · build $build';
+
   /// Empty in a plain build; set with `--dart-define`.
   static const String feed = String.fromEnvironment('ORIN_RELEASE_FEED');
 

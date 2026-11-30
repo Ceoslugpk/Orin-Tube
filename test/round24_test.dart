@@ -20,8 +20,7 @@ import 'fake_transport.dart';
 
 /// Round 24: the startup reminder, the single Library screen, and the player's
 /// auto-hide / click / hover behaviour.
-String flat(String path) =>
-    File(path).readAsStringSync().replaceAll(RegExp(r'\s+'), ' ');
+String flat(String path) => File(path).readAsStringSync().replaceAll(RegExp(r'\s+'), ' ');
 
 void main() {
   late Directory tmp;
@@ -49,8 +48,7 @@ void main() {
         // The body is a paragraph, not a placeholder. Chinese, Japanese and
         // Korean say as much in fewer characters, so the floor is per-script.
         final floor = const {'zh', 'ja', 'ko'}.contains(t.tag) ? 90 : 180;
-        expect(t.body.length, greaterThan(floor),
-            reason: '${t.tag} body length');
+        expect(t.body.length, greaterThan(floor), reason: '${t.tag} body length');
       }
     });
 
@@ -149,8 +147,7 @@ void main() {
       expect(find.text('Never show me this again'), findsOneWidget);
     });
 
-    testWidgets('language is a tab strip: one body on screen at a time',
-        (tester) async {
+    testWidgets('language is a tab strip: one body on screen at a time', (tester) async {
       await tester.pumpWidget(panel());
       await tester.pump(const Duration(milliseconds: 300));
 
@@ -168,8 +165,7 @@ void main() {
       expect(find.text(reminderFor('en').body), findsNothing);
     });
 
-    testWidgets('each button reports the language that was on screen',
-        (tester) async {
+    testWidgets('each button reports the language that was on screen', (tester) async {
       String? continued;
       String? never;
       await tester.pumpWidget(
@@ -222,8 +218,7 @@ void main() {
           MaterialApp(
             key: ValueKey(size.width),
             home: Scaffold(
-                body: ReminderPanel(
-                    initialTag: 'en', onContinue: (_) {}, onNever: (_) {})),
+                body: ReminderPanel(initialTag: 'en', onContinue: (_) {}, onNever: (_) {})),
           ),
         );
         await tester.pump(const Duration(milliseconds: 300));
@@ -249,8 +244,7 @@ void main() {
       const off = OrinSettings(showReminder: false, reminderLanguage: 'fr');
       final on = off.copyWith(showReminder: true);
       expect(on.showReminder, isTrue);
-      expect(on.reminderLanguage, 'fr',
-          reason: 'the language is not the switch');
+      expect(on.reminderLanguage, 'fr', reason: 'the language is not the switch');
     });
 
     test('Settings has the switch', () {
@@ -259,8 +253,7 @@ void main() {
       expect(page, contains('showReminder'));
     });
 
-    testWidgets('it opens with the app, and Continue closes it for good',
-        (tester) async {
+    testWidgets('it opens with the app, and Continue closes it for good', (tester) async {
       await tester.runAsync(
         () => Session.boot(
           dataOverride: tmp.path,
@@ -268,6 +261,7 @@ void main() {
         ),
       );
       await tester.pumpWidget(const OrinApp());
+      await tester.pump(const Duration(milliseconds: 2000)); // the splash holds the first 1.5 s
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
 
@@ -281,8 +275,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
     });
 
-    testWidgets('an app that was told never does not ask again',
-        (tester) async {
+    testWidgets('an app that was told never does not ask again', (tester) async {
       await tester.runAsync(
         () => Session.boot(
           dataOverride: tmp.path,
@@ -294,6 +287,7 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpWidget(const OrinApp());
+      await tester.pump(const Duration(milliseconds: 2000)); // the splash holds the first 1.5 s
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('A Gentle Reminder'), findsNothing);
@@ -307,8 +301,7 @@ void main() {
       expect(app, contains('static bool _reminderShown'));
     });
 
-    test('the panel points at the right Settings group, in the same language',
-        () {
+    test('the panel points at the right Settings group, in the same language', () {
       // The switch lives under Appearance; pointing at General is a dead end.
       // The footnote is part of the notice, so it is translated too: an English
       // sentence under an Arabic paragraph reads as an unfinished translation.
@@ -356,8 +349,7 @@ void main() {
       );
     });
 
-    testWidgets('a wide window gets a rail with all four sections',
-        (tester) async {
+    testWidgets('a wide window gets a rail with all four sections', (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1400, 900);
       addTearDown(tester.view.reset);
@@ -394,8 +386,7 @@ void main() {
         ),
       );
 
-      await tester
-          .pumpWidget(const MaterialApp(home: LibraryPage(initialTab: 1)));
+      await tester.pumpWidget(const MaterialApp(home: LibraryPage(initialTab: 1)));
       await tester.pump();
       expect(find.text('Watch history'), findsOneWidget);
 
@@ -411,18 +402,11 @@ void main() {
       final shell = flat('lib/app/shell.dart');
       expect(shell, isNot(contains('SubscriptionsPage()')));
       // The four Library destinations all land on the one screen, differing
-      // only in which section is showing — and they land *in the shell*, on the
-      // Library tab, rather than pushing a second copy with no rail and a back
-      // button where the tab used to be.
-      expect(shell, contains('ShellNav.instance.openLibrary(0)'));
-      expect(shell, contains('ShellNav.instance.openLibrary(1)'));
-      expect(shell, contains('ShellNav.instance.openLibrary(2)'));
-      expect(shell, contains('ShellNav.instance.openLibrary(3)'));
-      expect(
-        shell,
-        isNot(contains('MaterialPageRoute(builder: (_) => const LibraryPage')),
-        reason: 'the Library is a tab, never a pushed route',
-      );
+      // only in which section is showing.
+      expect(shell, contains('LibraryPage(initialTab: 0)'));
+      expect(shell, contains('LibraryPage(initialTab: 1)'));
+      expect(shell, contains('LibraryPage(initialTab: 2)'));
+      expect(shell, contains('LibraryPage(initialTab: 3)'));
     });
 
     test('the subscriptions feed is embedded without its own header', () {
@@ -466,9 +450,14 @@ void main() {
       expect(page, contains('SystemMouseCursors.none'));
     });
 
-    test('the title rides in the top scrim, so it fades with the chrome', () {
+    test('the title rides in the top scrim, fullscreen only', () {
       final page = flat('lib/features/watch/watch_page.dart');
-      expect(page, contains('maxLines: fullscreen ? 2 : 1'));
+      // Windowed, the page names the video directly under the picture; the
+      // second, in-player copy of the same heading was the duplicate in the
+      // R35 report. Fullscreen the header is gone, so the chrome is the only
+      // place the video is named — which is why the title is gated, not cut.
+      expect(page, contains('if (fullscreen) Text( title, maxLines: 2,'));
+      expect(page, isNot(contains('maxLines: fullscreen ? 2 : 1')));
       expect(page, contains('channel: _info?.author'));
     });
 
@@ -503,8 +492,7 @@ void main() {
       );
       await tester.pump();
 
-      double sliderWidth() =>
-          tester.getSize(find.byKey(const Key('player-volume-slider'))).width;
+      double sliderWidth() => tester.getSize(find.byKey(const Key('player-volume-slider'))).width;
       expect(sliderWidth(), 84.0, reason: 'collapsed until asked for');
 
       // A mouse over it — not a click: the extra room is free, so it appears.

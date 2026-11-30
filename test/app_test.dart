@@ -19,8 +19,7 @@ import 'fake_transport.dart';
 
 double _alpha(Color c) => c.a;
 
-core.InnertubeClient fakeClient(FakeTransport t) =>
-    core.InnertubeClient(transport: t);
+core.InnertubeClient fakeClient(FakeTransport t) => core.InnertubeClient(transport: t);
 
 void main() {
   late Directory tmp;
@@ -225,8 +224,7 @@ void main() {
   });
 
   group('app shell', () {
-    testWidgets('boots and renders parsed search results on Home',
-        (tester) async {
+    testWidgets('boots and renders parsed search results on Home', (tester) async {
       await tester.runAsync(
         () => Session.boot(
           dataOverride: tmp.path,
@@ -234,6 +232,7 @@ void main() {
         ),
       );
       await tester.pumpWidget(const OrinApp());
+      await tester.pump(const Duration(milliseconds: 2000)); // the splash holds the first 1.5 s
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump(const Duration(seconds: 2));
 
@@ -260,16 +259,14 @@ void main() {
       expect(find.text('A Test Video'), findsWidgets);
     });
 
-    testWidgets('home shows its own empty state, not fake content',
-        (tester) async {
+    testWidgets('home shows its own empty state, not fake content', (tester) async {
       await tester.runAsync(
         () => Session.boot(
           dataOverride: tmp.path,
           client: fakeClient(FakeTransport(fail: true)),
         ),
       );
-      await tester
-          .pumpWidget(const MaterialApp(home: Scaffold(body: HomePage())));
+      await tester.pumpWidget(const MaterialApp(home: Scaffold(body: HomePage())));
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump(const Duration(seconds: 2));
       // with no network and no library there is nothing to show — and the app
@@ -423,8 +420,7 @@ void main() {
 
     test('every accent produces a distinct brand ramp', () {
       final b1 = <Color>{
-        for (final a in OrinAccent.values)
-          OrinPalette.forSpec(OrinThemeMode.dark, a).brand1,
+        for (final a in OrinAccent.values) OrinPalette.forSpec(OrinThemeMode.dark, a).brand1,
       };
       expect(b1.length, OrinAccent.values.length);
       // Mono plus eight colour accents; the count is asserted so adding a
@@ -573,6 +569,7 @@ void main() {
       for (final mode in OrinThemeMode.values) {
         ThemeController.instance.hydrate(mode: mode.name, accent: 'aurora');
         await tester.pumpWidget(const OrinApp());
+        await tester.pump(const Duration(milliseconds: 2000)); // the splash holds the first 1.5 s
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
         expect(
@@ -595,6 +592,7 @@ void main() {
       );
       ThemeController.instance.hydrate(mode: 'light', accent: 'aurora');
       await tester.pumpWidget(const OrinApp());
+      await tester.pump(const Duration(milliseconds: 2000)); // the splash holds the first 1.5 s
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 

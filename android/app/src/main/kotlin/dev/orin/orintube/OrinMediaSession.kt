@@ -22,6 +22,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -53,6 +54,19 @@ class OrinMediaSession : Service() {
     private var session: MediaSession? = null
     private var audioManager: AudioManager? = null
     private var focusRequest: AudioFocusRequest? = null
+
+    /**
+     * Holds the CPU awake while something is playing.
+     *
+     * Android does not keep a partial wake lock for a foreground service by
+     * itself: the service keeps the *process* alive, the audio keeps playing
+     * while the screen is on, and the moment the screen locks the decoder can be
+     * starved and the stream dies in the middle of a video. Media3 does this for
+     * ExoPlayer through `setWakeMode`; libmpv has no such call, so the lock is
+     * ours to hold — partial, because the screen is off anyway, and released the
+     * instant playback pauses so a paused app is not a battery drain.
+     */
+    private var wakeLock: PowerManager.WakeLock? = null
 
     /** True when the current focus loss was transient: focus back means resume. */
     private var resumeOnFocusGain = false
@@ -176,6 +190,8 @@ class OrinMediaSession : Service() {
             // Never registered: fine.
         }
         abandonFocus()
+        wakeLock?.takeIf { it.isHeld }?.release()
+        wakeLock = null
         if (instance === this) instance = null
         super.onDestroy()
     }
@@ -203,8 +219,26 @@ class OrinMediaSession : Service() {
         publish()
     }
 
+    /** Acquires the partial wake lock while playing, releases it otherwise. */
+    private fun syncWakeLock() {
+        val power = getSystemService(PowerManager::class.java) ?: return
+        if (!playing) {
+            wakeLock?.takeIf { it.isHeld }?.release()
+            return
+        }
+        val lock = wakeLock ?: power.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "OrinTube:playback",
+        ).apply {
+            setReferenceCounted(false)
+            wakeLock = this
+        }
+        if (!lock.isHeld) lock.acquire(MAX_WAKE_LOCK_MS)
+    }
+
     private fun publish() {
         val media = session ?: return
+        syncWakeLock()
         media.setMetadata(
             MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)
@@ -420,6 +454,16 @@ class OrinMediaSession : Service() {
     }
 
     companion object {
+        /**
+         * A hard ceiling on the wake lock — six hours.
+         *
+         * `newWakeLock(...).acquire()` without a timeout is the classic Android
+         * battery bug: a crash between acquire and release leaves the CPU pinned
+         * until the user reboots. Six hours is longer than any video this app
+         * will play, and a timeout costs nothing.
+         */
+        const val MAX_WAKE_LOCK_MS = 6L * 60 * 60 * 1000
+
         const val CHANNEL_ID = "orin.playback"
         const val NOTIFICATION_ID = 0x0F11
 

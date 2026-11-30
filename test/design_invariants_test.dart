@@ -9,8 +9,7 @@ import 'package:orintube/design/tokens.dart';
 
 void main() {
   group('Mono is exactly neutral', () {
-    test('night mode is exactly neutral, light mode is paper-warm, both quiet',
-        () {
+    test('night mode is exactly neutral, light mode is paper-warm, both quiet', () {
       for (final mode in OrinThemeMode.values) {
         final p = OrinPalette.forSpec(mode, OrinAccent.mono);
         // Night is neutral to within one 8-bit step (1/255) of a hand-tuned
@@ -40,10 +39,8 @@ void main() {
 
     test('an accent actually changes the brand ramp', () {
       final mono = OrinPalette.forSpec(OrinThemeMode.night, OrinAccent.mono);
-      final rose = OrinPalette.forSpec(
-          OrinThemeMode.night,
-          OrinAccent.values
-              .firstWhere((a) => !a.isMono, orElse: () => OrinAccent.mono));
+      final rose = OrinPalette.forSpec(OrinThemeMode.night, OrinAccent.values
+          .firstWhere((a) => !a.isMono, orElse: () => OrinAccent.mono));
       expect(rose.brand1, isNot(mono.brand1));
     });
   });

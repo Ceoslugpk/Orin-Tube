@@ -60,8 +60,7 @@ void main() {
           final s = await client.getStreams('aqz-KE-bpKQ');
           sw.stop();
           _log(
-            'replay $i: OK client=${s.clientUsed} ${sw.elapsedMilliseconds}ms',
-          );
+              'replay $i: OK client=${s.clientUsed} ${sw.elapsedMilliseconds}ms',);
         } catch (e) {
           sw.stop();
           _log('replay $i: FAIL $e');
