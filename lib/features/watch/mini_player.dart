@@ -7,6 +7,7 @@ import 'package:media_kit_video/media_kit_video.dart' as mk;
 import '../../data/session.dart';
 import '../../data/playback_host.dart';
 import '../../data/playback_launcher.dart';
+import '../../data/stream_recovery.dart';
 import '../../data/player_engine.dart';
 import '../../data/playback_queue.dart';
 import '../../design/orin_glass.dart';
@@ -121,6 +122,15 @@ class _MiniPlayerState extends State<MiniPlayer> {
   bool _finished = false;
   Timer? _finishTimer;
 
+  /// The video id the card has already re-resolved once for.
+  ///
+  /// The card holds a URL that was resolved when playback started, and on a long
+  /// watch that URL simply ages out — the overlay then showed mpv's raw words,
+  /// "video: Failed to open https://rr2---sn-….googlevideo.com/videoplayback?
+  /// expire=…", because the retry lived only on the watch page. Now the card
+  /// retries itself, once per video, and only then admits defeat.
+  String? _retriedFor;
+
   @override
   void dispose() {
     _finishTimer?.cancel();
@@ -146,7 +156,27 @@ class _MiniPlayerState extends State<MiniPlayer> {
     );
   }
 
+  /// Answers a stale link the way the watch page does, without a page.
+  ///
+  /// Cheap to call on every frame: it does nothing unless the engine actually
+  /// carries a stale-link failure for a video this card has not retried yet.
+  void _retryStaleLink(BuildContext context, PlaybackHost host, PlayerEngine engine) {
+    if (!isStaleStreamLink(engine.error)) return;
+    final id = host.info?.videoId;
+    if (id == null || _retriedFor == id) return;
+    _retriedFor = id;
+    recordStaleLinkRetry(where: 'mini player', error: engine.error);
+    // Deferred out of the build phase: showing a toast and re-opening the
+    // engine both touch listeners, and neither is allowed mid-build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!context.mounted) return;
+      showOrinToast(context, staleLinkToast);
+      unawaited(_playFromQueue(context, id, host.thumbnail, refresh: true));
+    });
+  }
+
   Widget _build(BuildContext context, PlaybackHost host, PlayerEngine engine) {
+    _retryStaleLink(context, host, engine);
     final window = MediaQuery.sizeOf(context);
     final rect = _rect ??= _restored(window);
     // A window that shrank under the card,or a tab bar that appeared: the card
@@ -554,11 +584,19 @@ class _MiniPlayerState extends State<MiniPlayer> {
                         message: engine.error!,
                         onRetry: () {
                           // Reopen the same video in the same engine: the card
-                          // has no page to reload, so this is the reload.
+                          // has no page to reload, so this is the reload — and
+                          // it asks for a newly resolved stream, because the old
+                          // URL is the thing that failed.
                           final id = host.info?.videoId;
                           if (id != null) {
+                            _retriedFor = id;
                             unawaited(
-                              _playFromQueue(context, id, host.thumbnail),
+                              _playFromQueue(
+                                context,
+                                id,
+                                host.thumbnail,
+                                refresh: true,
+                              ),
                             );
                           }
                         },
@@ -649,13 +687,14 @@ class _MiniPlayerState extends State<MiniPlayer> {
   static Future<void> _playFromQueue(
     BuildContext context,
     String videoId,
-    String thumbnail,
-  ) async {
+    String thumbnail, {
+    bool refresh = false,
+  }) async {
     final host = PlaybackHost.instance;
     final e = host.engine;
     if (e == null) return;
     try {
-      final info = await launchInEngine(e, videoId);
+      final info = await launchInEngine(e, videoId, refresh: refresh);
       if (info == null) throw StateError('this video has no playable stream');
       PlaybackQueue.instance.setCurrent(videoId);
       host.adopt(e, info: info, thumbnail: thumbnail);
