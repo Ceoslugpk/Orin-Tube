@@ -1,0 +1,6 @@
+# lt_core parses YouTube JSON, which is untyped by nature — raw Map/List are
+# deliberate here, not an oversight.
+analyzer:
+  language:
+    strict-casts: true
+    strict-raw-types: false

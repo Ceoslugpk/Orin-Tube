@@ -1,0 +1,24 @@
+name: volume_controller
+description: >-
+  Dart-only stand-in for the volume_controller plugin. Same API, no native code.
+  Vendored by Orin Tube because the upstream Linux implementation aborts the
+  process at startup when the machine has no ALSA mixer.
+version: 3.7.1
+publish_to: none
+
+environment:
+  sdk: ^3.4.0
+  flutter: ">=3.44.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+# Deliberately declares no platform implementations. Upstream registers a Linux
+# C++ plugin (AudioController::open_mixer) that throws std::runtime_error from
+# its GObject constructor when snd_mixer has nothing to attach to — in a
+# container, a VM without a sound card, or a headless session. An exception
+# thrown there cannot be caught by Dart: the process aborts before `main` runs.
+flutter:
+  plugin:
+    platforms: {}

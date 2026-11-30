@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Orin Tube
+GenericName=Video
+Comment=Private, libre video — no account, no tracking
+Exec=orintube %U
+Icon=dev.orin.orintube
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;Player;Network;
+Keywords=video;youtube;player;stream;
+StartupNotify=true
+MimeType=x-scheme-handler/orintube;x-scheme-handler/http;x-scheme-handler/https;

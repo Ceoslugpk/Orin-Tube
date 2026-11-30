@@ -1,0 +1,147 @@
+# Build every platform on every push, and attach artefacts on a tag.
+#
+# Nothing here has been run: the sandbox this was written in has no Android SDK,
+# no Xcode and no MSVC, and GitHub Actions is not reachable from it. The YAML is
+# schema-checked and every command is one that works locally (see tool/selftest.sh);
+# treat it as a scripted plan, not a proven pipeline.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    name: verify (analyse, tests, kotlin, live, bench)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - name: install bench deps
+        run: |
+          cd web_probe
+          npm ci
+          npx --yes playwright install --with-deps chromium
+      - name: gate
+        run: bash orintube/tool/selftest.sh
+
+  android:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - name: write signing key
+        if: ${{ secrets.ORIN_KEYSTORE_B64 != '' }}
+        env:
+          KEYSTORE: ${{ secrets.ORIN_KEYSTORE_B64 }}
+        run: |
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/orin-release.jks"
+          cat > orintube/android/key.properties <<PROPS
+          storeFile=$RUNNER_TEMP/orin-release.jks
+          storePassword=${{ secrets.ORIN_STORE_PASSWORD }}
+          keyAlias=${{ secrets.ORIN_KEY_ALIAS }}
+          keyPassword=${{ secrets.ORIN_KEY_PASSWORD }}
+          PROPS
+      - name: build
+        run: |
+          cd orintube
+          flutter pub get
+          flutter build apk --release --split-per-abi
+          flutter build appbundle --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: |
+            orintube/build/app/outputs/flutter-apk/*.apk
+            orintube/build/app/outputs/bundle/release/*.aab
+
+  linux:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: native deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libmpv-dev libasound2-dev
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - name: build
+        run: |
+          cd orintube
+          flutter pub get
+          flutter build linux --release
+      - name: package
+        run: |
+          cd orintube
+          tar -czf orintube-linux-x64.tar.gz -C build/linux/x64/release/bundle .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: orintube/orintube-linux-x64.tar.gz
+
+  windows:
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - name: build
+        run: |
+          cd orintube
+          flutter pub get
+          flutter build windows --release
+      - name: installer
+        run: |
+          choco install innosetup --no-progress -y
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" orintube\packaging\windows\orin.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: orintube/build/windows/installer/*.exe
+
+  macos:
+    needs: verify
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - name: build
+        run: |
+          cd orintube
+          flutter pub get
+          flutter build macos --release
+      - name: dmg
+        run: cd orintube && bash packaging/macos/make-dmg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: orintube/build/macos/*.dmg

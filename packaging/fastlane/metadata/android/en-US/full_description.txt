@@ -1,0 +1,15 @@
+Orin Tube plays YouTube without a Google account.
+
+It reads the same public surfaces any client reads, sends nothing about you,
+and keeps subscriptions, history, downloads and settings in one local JSON file
+you can export, edit and restore. No accounts, no sync server, no telemetry.
+
+Features:
+* Subscriptions, groups, and a feed merged by real timestamps
+* SponsorBlock skipping with per-category control, DeArrow titles, Return
+  YouTube Dislike counts
+* Chapters, comments, playlists, Shorts, live streams with a go-live control
+* A real download queue with pause/resume, plus an offline player
+* Watch later, playlists, and a backup you can carry between devices
+
+Orin Tube is not affiliated with YouTube or Google.

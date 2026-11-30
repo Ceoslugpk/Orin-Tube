@@ -1,0 +1,32 @@
+Orin Tube
+=========
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. The full text is in LICENSE.
+
+It is a fork of LibreTube — https://github.com/libre-tube/LibreTube —
+Copyright (C) LibreTube contributors, also GPL-3.0.
+
+The extraction and download logic in `packages/lt_core` is a Dart
+re-implementation of LibreTube's, which in turn builds on the work of
+NewPipeExtractor — https://github.com/TeamNewPipe/NewPipeExtractor — and on
+NewPipe — https://github.com/TeamNewPipe/NewPipe — both GPL-3.0.
+
+Third-party runtime dependencies and their licences:
+
+  flutter, material_ui      BSD-3-Clause   Copyright Google LLC
+  media_kit / libmpv        MIT / LGPL-2.1+ (libmpv is loaded, not linked)
+  path_provider             BSD-3-Clause
+
+Community services used over the network, none of which receive a video id in
+the clear for the features described here:
+
+  SponsorBlock   — https://sponsor.ajay.app — queries use a 4-character SHA-256
+                   prefix of the video id and never the id itself.
+  DeArrow        — https://dearrow.ajay.app — optional, off by default.
+  Return YouTube Dislike — https://returnyoutubedislike.com — read-only counts.
+
+"Orin Tube" is an independent name and mark. It is not affiliated with, endorsed
+by, or connected to YouTube, Google LLC, or LibreTube.

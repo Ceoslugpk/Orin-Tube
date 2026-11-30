@@ -1,0 +1,108 @@
+name: orintube
+description: Orin Tube — private, libre video. Liquid Glass on Android, iOS, Linux, Windows and macOS.
+publish_to: none
+version: 0.1.0+26
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+  # 3.50 ships the split-out Material package (`material_ui`) that the app uses.
+  flutter: ">=3.50.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_svg: ^2.0.10
+
+  # the content engine (pure Dart, no deps of its own)
+  lt_core:
+    path: packages/lt_core
+
+  # playback: libmpv under the hood. We play the video-only and audio-only
+  # tracks side by side instead of muxing, so no FFmpeg binary ships.
+  media_kit: ^1.1.11
+  media_kit_video: ^1.2.5
+  media_kit_libs_video: ^1.0.5
+
+  # app-support directory for the local library (subscriptions/history/downloads)
+  path_provider: ^2.1.4
+
+  # Material widgets live in their own package as of Flutter 3.47+.
+  material_ui: any
+  window_manager: ^0.5.1
+  sqlite3: ^3.9.2
+  pointycastle: ^4.0.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+  # Explicit files, not `assets/icons/`: the wildcard form trips the tool's
+  # build graph ("manifest contained wildcard assets") and can loop the test
+  # asset bundler. One line per glyph is boring and reliable.
+  assets:
+    - assets/icons/audio.svg
+    - assets/icons/back.svg
+    - assets/icons/bell.svg
+    - assets/icons/bookmark.svg
+    - assets/icons/captions.svg
+    - assets/icons/cast.svg
+    - assets/icons/check.svg
+    - assets/icons/chev-d.svg
+    - assets/icons/chev-r.svg
+    - assets/icons/comment.svg
+    - assets/icons/dislike.svg
+    - assets/icons/download.svg
+    - assets/icons/expand.svg
+    - assets/icons/folder.svg
+    - assets/icons/fullscreen.svg
+    - assets/icons/fwd10.svg
+    - assets/icons/heart.svg
+    - assets/icons/history.svg
+    - assets/icons/home.svg
+    - assets/icons/info.svg
+    - assets/icons/library.svg
+    - assets/icons/like.svg
+    - assets/icons/midnight.svg
+    - assets/icons/moon.svg
+    - assets/icons/more.svg
+    - assets/icons/music.svg
+    - assets/icons/next.svg
+    - assets/icons/orbit.svg
+    - assets/icons/palette.svg
+    - assets/icons/pause.svg
+    - assets/icons/pin.svg
+    - assets/icons/pip.svg
+    - assets/icons/play.svg
+    - assets/icons/plus.svg
+    - assets/icons/prev.svg
+    - assets/icons/queue.svg
+    - assets/icons/rew10.svg
+    - assets/icons/replay.svg
+    - assets/icons/warning.svg
+    - assets/icons/save.svg
+    - assets/icons/search.svg
+    - assets/icons/settings.svg
+    - assets/icons/share.svg
+    - assets/icons/shield.svg
+    - assets/icons/repeat.svg
+    - assets/icons/shuffle.svg
+    - assets/icons/sleep.svg
+    - assets/icons/sliders.svg
+    - assets/icons/sparkle.svg
+    - assets/icons/speed.svg
+    - assets/icons/subs.svg
+    - assets/icons/sun.svg
+    - assets/icons/trash.svg
+    - assets/icons/trending.svg
+    - assets/icons/user.svg
+    - assets/icons/x.svg
+
+# The Linux implementation of the upstream plugin aborts the process at startup
+# when there is no ALSA mixer, and Orin never uses it (volume goes through libmpv).
+# The vendored stand-in in packages/volume_controller keeps `media_kit_video`'s
+# import satisfied with no native code. See packaging/linux/README.md.
+dependency_overrides:
+  volume_controller:
+    path: packages/volume_controller
