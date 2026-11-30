@@ -10,6 +10,7 @@ import '../../app/typing_guard.dart';
 import '../../data/channel_logos.dart';
 import '../../data/diagnostics.dart';
 import '../../data/models.dart';
+import '../../data/network_guard.dart';
 import '../../data/network_status.dart';
 import '../../design/focus_ring.dart';
 import '../../data/player_engine.dart';
@@ -464,12 +465,13 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
         info,
         // A connection that has been slow all session does not get handed the
         // 1080p it will not sustain; the user's own cap still wins when lower.
-        capForNetwork(
-          effectiveMaxHeight(
-            setting: settings.maxVideoHeight,
-            dataSaver: settings.dataSaver,
-          ),
+        resolveMaxHeight(
+          setting: settings.maxVideoHeight,
+          dataSaver: settings.dataSaver,
           slow: NetworkStatus.instance.slow,
+          // Asked of the platform, cached for 20 s: a phone on mobile data gets
+          // 720p unless the user's own cap is lower.
+          metered: await NetworkGuard.shared.isMetered(),
         ),
         codec: settings.codecPreference,
       );
@@ -850,9 +852,13 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     // second time, the menu closes, and the picture restarts and then stalls.
     final choice = picked == -1 ? null : picked;
     final cap = choice ?? Session.library.settings.maxVideoHeight;
+    // Picking 1080p on a video that offers 720p and 1440p used to play 720p and
+    // say 1080p. If the exact height exists, cap to it; otherwise the old
+    // "best up to" behaviour is the honest fallback.
+    final exact = choice == null ? null : exactHeight(sorted, choice);
     final format = Session.api.pickVideo(
       info,
-      cap,
+      exact ?? cap,
       codec: Session.library.settings.codecPreference,
     );
     if (format == null) {
