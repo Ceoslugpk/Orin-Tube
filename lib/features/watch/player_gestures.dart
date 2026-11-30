@@ -43,6 +43,11 @@ class PlayerGestureLayer extends StatefulWidget {
     this.onDoubleTapFullscreen,
     this.isPlaying,
     this.systemGestureInsets = EdgeInsets.zero,
+    this.locked = false,
+    this.onLockedTap,
+    this.onPinchOut,
+    this.onPinchIn,
+    this.pinchGestures = false,
   });
 
   final Widget child;
@@ -111,6 +116,29 @@ class PlayerGestureLayer extends StatefulWidget {
   /// Zero on a desktop, so nothing changes here.
   final EdgeInsets systemGestureInsets;
 
+  /// Controls are locked: nothing on the picture does anything, and a tap is
+  /// answered with the hint instead of the transport.
+  ///
+  /// The point is a phone in a pocket or a hand holding a child: every gesture
+  /// this player has — seek, volume, dim, hold-to-speed, double tap — fires on
+  /// accident otherwise, and the accident is a video that jumps twenty minutes
+  /// or a volume that is suddenly at 4 %.
+  final bool locked;
+
+  /// Called when the picture is tapped while [locked], so the page can point at
+  /// its own unlock button. The gesture layer never unlocks anything itself.
+  final VoidCallback? onLockedTap;
+
+  /// Pinch out / pinch in. LibreTube maps these to zoom and minimise; here they
+  /// are callbacks so the page decides, and nothing happens on a desktop where
+  /// there is no pinch.
+  final VoidCallback? onPinchOut;
+  final VoidCallback? onPinchIn;
+
+  /// Whether pinch gestures are enabled at all (a setting, and off by default on
+  /// desktop where a trackpad pinch means zoom-the-window).
+  final bool pinchGestures;
+
   @override
   State<PlayerGestureLayer> createState() => _PlayerGestureLayerState();
 }
@@ -138,6 +166,18 @@ class _PlayerGestureLayerState extends State<PlayerGestureLayer>
 
   /// What pressed last, so a tap can be answered in the right dialect.
   PointerDeviceKind _kind = PointerDeviceKind.mouse;
+
+  /// Live pointers, for the pinch.
+  ///
+  /// Hand-rolled rather than a `ScaleGestureRecognizer` because this layer
+  /// already owns a pan recogniser for seek/volume/dim, and two recognisers
+  /// competing for the same pointers is how a two-finger pinch ends up seeking.
+  /// A map of pointers and one distance is enough to tell "two fingers, closing"
+  /// from "one finger, dragging", and nothing has to fight.
+  final Map<int, Offset> _pointers = <int, Offset>{};
+  bool _pinching = false;
+  double _pinchStart = 0;
+  double _pinchLast = 0;
 
   /// The double-tap flash: which side, how many taps, and the animation that
   /// fades it back out.
@@ -214,6 +254,40 @@ class _PlayerGestureLayerState extends State<PlayerGestureLayer>
   /// painted above this layer, but the transparent parts of it still forward
   /// hits, so we only claim a drag after a few pixels of movement.
   static const _slop = 12.0;
+
+  // ── pinch ───────────────────────────────────────────────────────────────
+
+  void _beginPinch() {
+    if (!widget.pinchGestures) return;
+    _pinching = true;
+    _pinchStart = _pinchLast = _spread();
+  }
+
+  void _updatePinch() {
+    if (!_pinching || _pointers.length < 2) return;
+    _pinchLast = _spread();
+  }
+
+  void _endPinch() {
+    if (!_pinching) return;
+    _pinching = false;
+    if (_pinchStart <= 0) return;
+    final ratio = _pinchLast / _pinchStart;
+    // The thresholds are LibreTube's: past 20 % in either direction is a
+    // deliberate pinch, anything smaller is a two-finger scroll.
+    if (ratio > 1.2) {
+      widget.onPinchOut?.call();
+    } else if (ratio < 0.8) {
+      widget.onPinchIn?.call();
+    }
+  }
+
+  /// Distance between the first two pointers down.
+  double _spread() {
+    final points = _pointers.values.take(2).toList();
+    if (points.length < 2) return 0;
+    return (points[0] - points[1]).distance;
+  }
 
   void _onStart(DragStartDetails d, Size size) {
     _start = d.localPosition;
@@ -346,13 +420,33 @@ class _PlayerGestureLayerState extends State<PlayerGestureLayer>
               onPointerDown: (e) {
                 _down = e.localPosition;
                 _haveDown = true;
+                _pointers[e.pointer] = e.localPosition;
+                if (_pointers.length == 2) _beginPinch();
               },
-              onPointerUp: (_) => _haveDown = false,
-              onPointerCancel: (_) => _haveDown = false,
+              onPointerMove: (e) {
+                if (!_pointers.containsKey(e.pointer)) return;
+                _pointers[e.pointer] = e.localPosition;
+                _updatePinch();
+              },
+              onPointerUp: (e) {
+                _haveDown = false;
+                _pointers.remove(e.pointer);
+                if (_pointers.length < 2) _endPinch();
+              },
+              onPointerCancel: (e) {
+                _haveDown = false;
+                _pointers.remove(e.pointer);
+                if (_pointers.length < 2) _endPinch();
+              },
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
                 onTapDown: (d) => _kind = d.kind ?? PointerDeviceKind.mouse,
                 onTap: () {
+                  if (widget.locked) {
+                    widget.onLockedTap?.call();
+                    return;
+                  }
+                  if (_pinching) return;
                   // The glyph goes up first: the toggle is a future, and a click
                   // that waits for it before admitting it was heard is the click
                   // this fix is about.
@@ -365,6 +459,7 @@ class _PlayerGestureLayerState extends State<PlayerGestureLayer>
                   }
                 },
                 onDoubleTapDown: (d) {
+                  if (widget.locked || _pinching) return;
                   // Desktop: double click is fullscreen, the way it is in every
                   // browser player. Touch: double tap keeps the ±10 s skip.
                   if (d.kind != PointerDeviceKind.touch &&
@@ -397,21 +492,31 @@ class _PlayerGestureLayerState extends State<PlayerGestureLayer>
                   );
                 },
                 onDoubleTap: () {},
-                onLongPressStart: widget.dragGestures &&
+                onLongPressStart: !widget.locked &&
+                        widget.dragGestures &&
                         widget.holdToSpeedUp &&
                         widget.onHoldSpeed != null
                     ? (_) => widget.onHoldSpeed!(true)
                     : null,
-                onLongPressEnd: widget.dragGestures &&
+                onLongPressEnd: !widget.locked &&
+                        widget.dragGestures &&
                         widget.holdToSpeedUp &&
                         widget.onHoldSpeed != null
                     ? (_) => widget.onHoldSpeed!(false)
                     : null,
-                onPanStart:
-                    widget.dragGestures ? (d) => _onStart(d, _size) : null,
-                onPanUpdate:
-                    widget.dragGestures ? (d) => _onUpdate(d, _size) : null,
-                onPanEnd: widget.dragGestures ? _onEnd : null,
+                onPanStart: widget.dragGestures && !widget.locked
+                    ? (d) {
+                        if (_pinching) return;
+                        _onStart(d, _size);
+                      }
+                    : null,
+                onPanUpdate: widget.dragGestures && !widget.locked
+                    ? (d) {
+                        if (_pinching) return;
+                        _onUpdate(d, _size);
+                      }
+                    : null,
+                onPanEnd: widget.dragGestures && !widget.locked ? _onEnd : null,
                 // A cancelled drag commits nothing.
                 //
                 // This is the system-gesture case: the OS claims a swipe that
