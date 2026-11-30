@@ -10,7 +10,6 @@ import '../features/reminder/reminder_panel.dart';
 import 'deep_links.dart';
 import 'shell.dart';
 import 'orin_page_transitions.dart';
-import 'window_chrome.dart';
 
 /// The app. Wraps the shell in a listener on [ThemeController], so switching
 /// mode or accent repaints the whole tree — and because the controller lerps the
@@ -248,17 +247,17 @@ class _OrinAppState extends State<OrinApp> with WidgetsBindingObserver {
   }
 }
 
-/// The desktop title bar, above every route.
+/// The window, above every route.
+///
+/// There is no app-drawn title bar in here any more: the desktop's own title bar
+/// is the header (see `window_chrome.dart` → `usesCustomChrome`). Drawing a
+/// second one put a fake header under the real one and took the drag region
+/// away from the window manager.
 class _WindowChrome extends StatelessWidget {
   const _WindowChrome({required this.child});
 
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Column(
-        children: [
-          const DesktopTitleBar(),
-          Expanded(child: child),
-        ],
-      );
+  Widget build(BuildContext context) => child;
 }
