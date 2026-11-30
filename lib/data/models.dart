@@ -679,6 +679,7 @@ class OrinSettings {
     this.seekStepSeconds = 10,
     this.doubleTapSeek = true,
     this.holdToSpeedUp = true,
+    this.pinchGestures = true,
     this.dataSaver = false,
     this.resizeMode = 'fit',
     this.fullscreenOrientation = 'landscape',
@@ -753,6 +754,14 @@ class OrinSettings {
   /// Hold still on the picture for 2x, release to go back — the gesture every
   /// short-video app taught people, also available on long videos here.
   final bool holdToSpeedUp;
+
+  /// Pinch on the picture: out to go fullscreen, in to drop to the mini player.
+  ///
+  /// Off on a desktop by default — a trackpad pinch is the window's zoom, not
+  /// the player's — and it is the one gesture LibreTube has that this player did
+  /// not: a two-finger way into and out of fullscreen without hunting for a
+  /// button.
+  final bool pinchGestures;
 
   /// Caps video at 480p and audio at ~64 kbit/s — see `data/stream_policy.dart`.
   final bool dataSaver;
@@ -914,6 +923,7 @@ class OrinSettings {
     int? seekStepSeconds,
     bool? doubleTapSeek,
     bool? holdToSpeedUp,
+    bool? pinchGestures,
     bool? dataSaver,
     String? audioQuality,
     String? resizeMode,
@@ -961,6 +971,7 @@ class OrinSettings {
         seekStepSeconds: seekStepSeconds ?? this.seekStepSeconds,
         doubleTapSeek: doubleTapSeek ?? this.doubleTapSeek,
         holdToSpeedUp: holdToSpeedUp ?? this.holdToSpeedUp,
+        pinchGestures: pinchGestures ?? this.pinchGestures,
         dataSaver: dataSaver ?? this.dataSaver,
         audioQuality: audioQuality ?? this.audioQuality,
         resizeMode: resizeMode ?? this.resizeMode,
@@ -1013,6 +1024,7 @@ class OrinSettings {
         'seekStepSeconds': seekStepSeconds,
         'doubleTapSeek': doubleTapSeek,
         'holdToSpeedUp': holdToSpeedUp,
+        'pinchGestures': pinchGestures,
         'dataSaver': dataSaver,
         'audioQuality': audioQuality,
         'resizeMode': resizeMode,
@@ -1064,6 +1076,7 @@ class OrinSettings {
         seekStepSeconds: j['seekStepSeconds'] as int? ?? 10,
         doubleTapSeek: j['doubleTapSeek'] as bool? ?? true,
         holdToSpeedUp: j['holdToSpeedUp'] as bool? ?? true,
+        pinchGestures: j['pinchGestures'] as bool? ?? true,
         dataSaver: j['dataSaver'] as bool? ?? false,
         audioQuality: j['audioQuality'] as String? ?? 'normal',
         resizeMode: j['resizeMode'] as String? ?? 'fit',
