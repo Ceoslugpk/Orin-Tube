@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'dart:io' show Platform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -295,10 +298,33 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
   /// Background pause. Only `paused`/`hidden` count — `inactive` fires when a
   /// dialog or a notification shade appears, and pausing for that would stop
   /// the video every time the user pulled down the shade.
+  /// Turning the phone sideways is the oldest way of asking for fullscreen.
+  ///
+  /// `didChangeMetrics` fires for every window metric change (keyboard, split
+  /// screen, desktop resize), so the actual decision is made after the frame,
+  /// from the orientation the *page* ended up with — and only on a phone, where
+  /// the window is the screen.
+  @override
+  void didChangeMetrics() {
+    super.didChangeMetrics();
+    if (!Session.library.settings.autoFullscreen) return;
+    if (kIsWeb) return;
+    final mobile = !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+    if (!mobile) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final landscape =
+          MediaQuery.maybeOrientationOf(context) == Orientation.landscape;
+      if (landscape && !_fullscreen) _toggleFullscreen();
+    });
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final background = state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden;
+    final background =
+        state == AppLifecycleState.paused || state == AppLifecycleState.hidden;
     // Leaving the app is when the media card earns its keep: Android should not
     // show a notification for a video the user is already looking at, but the
     // moment the app is backgrounded the card is the only way back to the
@@ -2981,8 +3007,8 @@ class _PlayerSurface extends StatelessWidget {
                                                     maxLines: 1,
                                                     overflow:
                                                         TextOverflow.ellipsis,
-                                                    style:
-                                                        OrinType.caption.copyWith(
+                                                    style: OrinType.caption
+                                                        .copyWith(
                                                       fontSize: 12,
                                                       color: Colors.white
                                                           .withValues(
@@ -3076,7 +3102,8 @@ class _PlayerSurface extends StatelessWidget {
                                             ],
                                             const Spacer(),
                                             Builder(
-                                              builder: (ctx) => PlayerChromeButton(
+                                              builder: (ctx) =>
+                                                  PlayerChromeButton(
                                                 icon: OrinIcons.captions,
                                                 size: 21,
                                                 tooltip: 'Subtitles',
@@ -3089,7 +3116,8 @@ class _PlayerSurface extends StatelessWidget {
                                             // other things that change the picture.
                                             if (hasExtras)
                                               Builder(
-                                                builder: (ctx) => PlayerChromeButton(
+                                                builder: (ctx) =>
+                                                    PlayerChromeButton(
                                                   icon: OrinIcons.sliders,
                                                   size: 21,
                                                   tooltip: 'Quality',
@@ -3098,7 +3126,8 @@ class _PlayerSurface extends StatelessWidget {
                                               ),
                                             if (hasExtras)
                                               Builder(
-                                                builder: (ctx) => PlayerChromeButton(
+                                                builder: (ctx) =>
+                                                    PlayerChromeButton(
                                                   icon: OrinIcons.speed,
                                                   size: 21,
                                                   tooltip: 'Playback speed',
@@ -3109,7 +3138,8 @@ class _PlayerSurface extends StatelessWidget {
                                             if (hasExtras &&
                                                 chapters.isNotEmpty)
                                               Builder(
-                                                builder: (ctx) => PlayerChromeButton(
+                                                builder: (ctx) =>
+                                                    PlayerChromeButton(
                                                   icon: OrinIcons.bookmark,
                                                   size: 21,
                                                   tooltip: 'Chapters',
@@ -3127,7 +3157,8 @@ class _PlayerSurface extends StatelessWidget {
                                               ),
                                             if (hasVolume)
                                               Builder(
-                                                builder: (ctx) => PlayerChromeButton(
+                                                builder: (ctx) =>
+                                                    PlayerChromeButton(
                                                   icon: OrinIcons.sleep,
                                                   size: 21,
                                                   tooltip: 'Sleep timer',
@@ -3146,12 +3177,12 @@ class _PlayerSurface extends StatelessWidget {
                                                 active: locked,
                                                 onTap: onToggleLock,
                                               ),
-                                              PlayerChromeButton(
-                                                icon: OrinIcons.pip,
-                                                size: 21,
-                                                tooltip: 'Mini player',
-                                                onTap: onMinimise,
-                                              ),
+                                            PlayerChromeButton(
+                                              icon: OrinIcons.pip,
+                                              size: 21,
+                                              tooltip: 'Mini player',
+                                              onTap: onMinimise,
+                                            ),
                                             PlayerChromeButton(
                                               icon: fullscreen
                                                   ? OrinIcons.fullscreen
@@ -3285,7 +3316,8 @@ class _ScrubBarState extends State<_ScrubBar> {
               const cardWidth = 132.0;
               final cardLeft = hover == null
                   ? 0.0
-                  : (hover - cardWidth / 2).clamp(0.0, (width - cardWidth).clamp(0.0, double.infinity));
+                  : (hover - cardWidth / 2)
+                      .clamp(0.0, (width - cardWidth).clamp(0.0, double.infinity));
 
               return MouseRegion(
                 onHover: (e) => setState(() => _hoverX = e.localPosition.dx),
