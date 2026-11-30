@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The brand's own colours, for the pieces of the launch that are not Flutter:
+     the launch window, and the adaptive icon's background layer.
+     `orin_bg0` is `OrinPalette` dark `bg0`; `orin_bg0_light` is the light
+     palette's. Changing either here means changing `lib/design/orin_theme.dart`
+     too — the splash and the first Flutter frame have to be the same colour or
+     the hand-over is a visible flash. -->
+<resources>
+    <color name="orin_bg0">#FF07070A</color>
+    <color name="orin_bg0_light">#FFF4F3F7</color>
+</resources>
