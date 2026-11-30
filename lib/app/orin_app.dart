@@ -9,6 +9,7 @@ import '../design/tokens.dart';
 import '../features/reminder/reminder_panel.dart';
 import 'deep_links.dart';
 import 'shell.dart';
+import 'splash_screen.dart';
 import 'orin_page_transitions.dart';
 
 /// The app. Wraps the shell in a listener on [ThemeController], so switching
@@ -169,12 +170,16 @@ class _OrinAppState extends State<OrinApp> with WidgetsBindingObserver {
               _themeData(palette, Brightness.light, reduce: _reduce(context)),
           darkTheme:
               _themeData(palette, Brightness.dark, reduce: _reduce(context)),
+          // The animated splash covers the shell for its first 1.5 s. It is a
+          // cover, not a gate: the shell is built underneath from the first
+          // frame, so the animation costs nothing but the animation.
+          //
           // Deliberately not `const`: a const child is the same widget instance
           // on every rebuild, and Flutter skips rebuilding an element whose
           // widget is identical. That silently froze the shell against the very
           // thing it was supposed to show — a theme change.
           // ignore: prefer_const_constructors
-          home: OrinShell(),
+          home: SplashGate(child: OrinShell()),
         );
       },
     );
