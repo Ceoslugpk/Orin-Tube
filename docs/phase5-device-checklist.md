@@ -11,7 +11,7 @@ What is code-complete:
 |---|---|
 | Foreground service, MediaSession, audio focus, becoming-noisy, notification | `android/app/src/main/kotlin/dev/orin/orintube/OrinMediaSession.kt` |
 | Manifest: service, permissions | `android/app/src/main/AndroidManifest.xml` |
-| Channel both ways, keep-awake flag | `MainActivity.kt` (`dev.orin.orintube/playback`) |
+| Channel both ways, keep-awake flag, POST_NOTIFICATIONS request | `MainActivity.kt` (`dev.orin.orintube/playback`) |
 | Payload, commands, no-op off Android | `lib/data/background_audio.dart` |
 | Engine → card, commands → engine | `lib/data/playback_broadcast.dart` |
 | Wiring, audio-only in background, screen awake | `lib/features/watch/watch_page.dart`, `lib/data/playback_host.dart` |
@@ -46,8 +46,27 @@ Dart-side tests: `test/background_audio_test.dart`.
       (and look disabled) when it does not.
 - [ ] Tapping the notification opens the app on the same video.
 - [ ] The lock screen shows the same card and the same controls.
-- [ ] On Android 13+, deny the notification permission: playback still works and
-      the card is absent — that is the documented behaviour, not a bug.
+- [ ] On Android 13+ the first video you open asks for notification permission,
+      with Android's own dialog. Record which moment it appears at.
+- [ ] Deny it: playback still works, audio continues in the background, and the
+      card is absent — that is the documented behaviour, not a bug.
+- [ ] Open a second video: the dialog must **not** appear again.
+- [ ] Grant it from Settings → Apps → Orin → Notifications, then play something:
+      the card appears without a restart.
+
+## Where the permission is asked from
+
+`PlaybackBroadcast.attach()` — that is, the moment a watch page opens for an
+engine this app owns, on Android only, at most once per run. It is
+fire-and-forget: the result of the dialog is never awaited by anything that
+plays. `BackgroundAudio.requestPostNotifications()` answers with the *current*
+state, so a caller may use it to explain itself; nothing currently does.
+
+Verbs on the channel: Dart → Kotlin `requestNotifications`, Kotlin → Dart a
+single `bool`. Kotlin is `MainActivity.requestNotifications` plus
+`onRequestPermissionsResult` (request code 41); the pending Dart call is kept in
+`notificationResult` and answered exactly once, so a second ask while the dialog
+is up returns `false` instead of leaking the first.
 
 ## Audio focus
 
