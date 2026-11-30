@@ -56,6 +56,14 @@ written as a phone test, not as a claim.
 
 ## 3 · What to look at first, in order
 
+0. **The icon and the splash** — round 28 replaced Flutter's stock launcher mark
+   on all five platforms and added the animated splash
+   (`docs/round28-branding.md`). Long-press the icon, check the three variants in
+   Settings → Appearance, then cold-start the app: the launch window should be
+   `#07070A` with the mark, and the mark should carry straight on into the
+   animation. Launch it twice — the second start is the warm one, where the
+   floor is what you see.
+
 1. **The notification permission** (Android 13+): the dialog should appear once,
    the first time a video opens, and never again. Denying it must not stop
    playback — only the card disappears.
