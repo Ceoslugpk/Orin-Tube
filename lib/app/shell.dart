@@ -435,10 +435,24 @@ class AnimatedPages extends StatefulWidget {
 class _AnimatedPagesState extends State<AnimatedPages> {
   late int _shown = widget.index;
 
+  /// Which way the incoming page travels: +1 forwards, -1 back.
+  ///
+  /// A tab change has a direction — you went *to* Settings from Home, or came
+  /// *back* to Home — and a transition that ignores it makes every move look
+  /// the same, which is what made switching feel like a hard cut with a fade
+  /// bolted on. Shared-axis: the destination arrives from the side you came
+  /// from, 10 px and one fade long.
+  int _direction = 1;
+
   @override
   void didUpdateWidget(AnimatedPages oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.index != widget.index) setState(() => _shown = widget.index);
+    if (oldWidget.index != widget.index) {
+      setState(() {
+        _direction = widget.index > _shown ? 1 : -1;
+        _shown = widget.index;
+      });
+    }
   }
 
   @override
@@ -457,17 +471,26 @@ class _AnimatedPagesState extends State<AnimatedPages> {
                   // `key` on the index forces the tween to restart when the tab
                   // actually changes; without it the new page appears fully
                   // faded in (its tween is already at 1) and nothing animates.
-                  key: ValueKey('page-$i-${i == _shown}'),
+                  key: ValueKey('page-$i-${i == _shown}-$_direction'),
                   tween: Tween(begin: 0, end: 1),
-                  duration: reduce ? Duration.zero : OrinMotion.fadeThroughIn,
+                  duration: reduce
+                      ? Duration.zero
+                      // Shorter than a pushed route: a tab is a lateral move,
+                      // and a page that takes 300 ms to arrive reads as lag
+                      // rather than as motion.
+                      : OrinMotion.short4,
                   curve: OrinMotion.emphasizedDecelerate,
                   builder: (context, t, child) => Opacity(
-                    opacity: t,
-                    child: Transform.scale(
-                      // 92 % → 100 %: the incoming destination grows into place.
-                      // A lift was the old move; scale is what fade-through uses,
-                      // and it does not fight the page's own scroll position.
-                      scale: reduce ? 1 : .92 + .08 * t,
+                    // The fade is the transition; the travel is the flavour.
+                    opacity: reduce ? 1 : (t * 1.15).clamp(0.0, 1.0),
+                    child: Transform.translate(
+                      // 10 px along the axis you moved, never a zoom: a scale on
+                      // a page that is also scrolling fights the scroll and is
+                      // what made the old cross-fade feel rubbery.
+                      offset: Offset(
+                        reduce ? 0 : _direction * 10 * (1 - t),
+                        0,
+                      ),
                       child: child,
                     ),
                   ),
