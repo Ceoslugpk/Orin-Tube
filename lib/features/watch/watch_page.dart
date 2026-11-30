@@ -117,6 +117,13 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
   /// opened is not a broken video; it is a URL with a birthday. See
   /// `isStaleStreamLink` — one retry, then the error card is honest.
   bool _freshLinkRetried = false;
+
+  /// Touch lock: the picture ignores every gesture until it is turned off.
+  ///
+  /// Not a setting — it is a mode you enter for one video, because the reason to
+  /// lock the controls (a phone in a pocket, a child holding it) ends when the
+  /// video does.
+  bool _locked = false;
   bool _showChrome = true;
   bool _descriptionExpanded = false;
   bool _commentsOpen = false;
@@ -1533,6 +1540,16 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
       onQuality: (ctx) => _openQuality(ctx),
       barKey: _barKey,
       onMinimise: _minimise,
+      locked: _locked,
+      onToggleLock: () {
+        setState(() => _locked = !_locked);
+        _toast(_locked ? 'Controls locked' : 'Controls unlocked');
+      },
+      pinchGestures: Session.library.settings.pinchGestures,
+      onPinchOut: () {
+        if (!_fullscreen) _toggleFullscreen();
+      },
+      onPinchIn: _minimise,
       onBack: _goBack,
       audioOnly: Session.library.settings.audioOnly,
       volume: _engine.volume,
@@ -2447,6 +2464,11 @@ class _PlayerSurface extends StatelessWidget {
     required this.onQuality,
     required this.barKey,
     required this.onMinimise,
+    required this.locked,
+    required this.onToggleLock,
+    required this.pinchGestures,
+    required this.onPinchOut,
+    required this.onPinchIn,
     required this.onBack,
     required this.audioOnly,
     required this.volume,
@@ -2508,6 +2530,15 @@ class _PlayerSurface extends StatelessWidget {
   final void Function(BuildContext) onChapters;
   final void Function(BuildContext) onQuality;
   final VoidCallback onMinimise;
+
+  /// Touch lock, and the button that turns it off again.
+  final bool locked;
+  final VoidCallback onToggleLock;
+
+  /// Pinch out → fullscreen, pinch in → the mini player.
+  final bool pinchGestures;
+  final VoidCallback onPinchOut;
+  final VoidCallback onPinchIn;
 
   /// Leave the player: out of fullscreen first, then off the page.
   final VoidCallback onBack;
@@ -2611,6 +2642,11 @@ class _PlayerSurface extends StatelessWidget {
                     doubleTapSeek: doubleTapSeek,
                     holdToSpeedUp: holdToSpeedUp,
                     onHoldSpeed: onHoldSpeed,
+                    locked: locked,
+                    onLockedTap: onToggleLock,
+                    pinchGestures: pinchGestures,
+                    onPinchOut: onPinchOut,
+                    onPinchIn: onPinchIn,
                     child: ColoredBox(
                       color: Colors.black,
                       child: Stack(
@@ -3102,6 +3138,14 @@ class _PlayerSurface extends StatelessWidget {
                                                 ),
                                               ),
                                             if (hasVolume)
+                                              PlayerChromeButton(
+                                                icon: OrinIcons.lock,
+                                                tooltip: locked
+                                                    ? 'Unlock the controls'
+                                                    : 'Lock the controls',
+                                                active: locked,
+                                                onTap: onToggleLock,
+                                              ),
                                               PlayerChromeButton(
                                                 icon: OrinIcons.pip,
                                                 size: 21,
