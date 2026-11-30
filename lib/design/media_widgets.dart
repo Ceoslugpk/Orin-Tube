@@ -5,6 +5,7 @@ import 'orin_glass.dart';
 import 'orin_icon.dart';
 import 'orin_icons.dart';
 import 'tokens.dart';
+import '../features/home/feed_preview_host.dart';
 
 /// 16:9 artwork: real thumbnail when the network gives us one, Orin gradient art
 /// when it does not (offline, blocked host, or a surface like RSS that has no
@@ -189,7 +190,13 @@ class VideoCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          VideoThumb(video: video),
+          // The preview wrapper sits outside the thumb so a card can play a
+          // silent preview without VideoThumb knowing what a player is.
+          FeedPreviewHost(
+            videoId: video.id,
+            isLive: video.isLive,
+            child: VideoThumb(video: video),
+          ),
           const SizedBox(height: OrinSpace.x3 - 2),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
