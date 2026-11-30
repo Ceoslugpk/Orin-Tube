@@ -1,20 +1,29 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orintube/app/window_chrome.dart';
 
-/// Hiding the system title bar is only safe where there is a window to redraw
-/// and a drag region to replace it. Getting this wrong on a phone means a
-/// full-screen app whose top 36 px do nothing; getting it wrong on a desktop
-/// means a window that cannot be moved.
+/// The rule this file guards changed in round 33: the app no longer draws a
+/// title bar at all. Hiding the system one and painting a replacement put two
+/// headers on a desktop window and took the drag region away from the window
+/// manager, which is the thing that knows how to move, maximise and snap.
+///
+/// Two facts to hold, therefore: no platform gets an app-drawn bar, and every
+/// desktop still counts as a window worth sizing and centring.
 void main() {
-  test('desktop platforms get the custom chrome', () {
-    for (final p in ['linux', 'windows', 'macos']) {
-      expect(usesCustomChrome(p), isTrue, reason: p);
+  test('no platform gets an app-drawn title bar', () {
+    for (final p in ['linux', 'windows', 'macos', 'android', 'ios', '']) {
+      expect(usesCustomChrome(p), isFalse, reason: p);
     }
   });
 
-  test('phones and anything else keep the system chrome', () {
+  test('desktops still get a managed window', () {
+    for (final p in ['linux', 'windows', 'macos']) {
+      expect(hasDesktopWindow(p), isTrue, reason: p);
+    }
+  });
+
+  test('phones get no window management at all', () {
     for (final p in ['android', 'ios', 'fuchsia', '']) {
-      expect(usesCustomChrome(p), isFalse, reason: p);
+      expect(hasDesktopWindow(p), isFalse, reason: p);
     }
   });
 }
