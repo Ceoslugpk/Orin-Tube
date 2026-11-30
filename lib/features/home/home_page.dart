@@ -208,15 +208,19 @@ class _HomePageState extends State<HomePage> {
                   child: Row(
                     children: [
                       Expanded(
-                        child: OrinLockup(
-                          // The header is a header, not a status line. It used to
-                          // read "Orin Tube / No subscriptions yet", which is an
-                          // empty-state message wearing the app's name; the body
-                          // already says that, in a place where it can offer a
-                          // way out of it.
-                          subtitle: _headerSubtitle(data),
-                          markSize: wide ? 22 : 26,
-                        ),
+                        // On a desktop the brand lives at the top of the rail,
+                        // the way it did in round 25, so the header is the
+                        // page's own name. On a phone there is no rail and the
+                        // lockup is the only identity on screen, so it stays.
+                        child: wide
+                            ? Text(
+                                'Home',
+                                style: OrinType.display.copyWith(fontSize: 30),
+                              )
+                            : OrinLockup(
+                                subtitle: _headerSubtitle(data),
+                                markSize: 26,
+                              ),
                       ),
                       if (wide) ...[
                         _HeaderSearch(
