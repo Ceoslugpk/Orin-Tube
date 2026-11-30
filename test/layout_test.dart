@@ -72,6 +72,7 @@ void main() {
         await tester.pumpWidget(
           OrinApp(key: ValueKey('shell-${mode.name}-${size.width}')),
         );
+        await tester.pump(const Duration(milliseconds: 2000)); // the splash holds the first 1.5 s
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
         await tester.takeException();
@@ -79,10 +80,7 @@ void main() {
         for (final page in <(String, Widget Function())>[
           ('search', () => const SearchPage()),
           ('channel', () => const ChannelPage(channelId: 'UCTESTCHANNEL01')),
-          (
-            'playlist',
-            () => const PlaylistPage(playlistId: 'PLTESTPLAYLIST01')
-          ),
+          ('playlist', () => const PlaylistPage(playlistId: 'PLTESTPLAYLIST01')),
           ('library', () => const LibraryPage()),
           ('settings', () => const SettingsPage()),
           ('watch', () => const WatchPage(videoId: 'VLTESTVIDEO1')),
