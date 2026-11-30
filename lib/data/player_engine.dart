@@ -64,6 +64,15 @@ class PlayerEngine extends ChangeNotifier {
   double _volume = 1;
   String? _error;
 
+  /// Which audio track is open, so the audio-track row can tick it and a switch
+  /// can be undone.
+  core.StreamFormat? _audioFormat;
+
+  /// Even out loud and quiet passages (mpv's `dynaudnorm`). On by default: a
+  /// video mixed for a cinema should not need the volume ridden by hand on a
+  /// phone speaker.
+  bool _stableVolume = true;
+
   /// True when playback runs off one URL (an HLS manifest) instead of the
   /// two DASH tracks. Some player responses offer only that.
   bool _single = false;
@@ -106,6 +115,11 @@ class PlayerEngine extends ChangeNotifier {
 
   double get speed => _speed;
   double get volume => _volume;
+
+  /// The audio track in use, and how many the video offers.
+  core.StreamFormat? get audioTrack => _audioFormat;
+  int get audioTrackCount => _info?.audioStreams.length ?? 0;
+  bool get stableVolume => _stableVolume;
   String? get error => _error;
 
   /// One URL carrying both tracks (HLS) rather than the usual pair.
@@ -166,10 +180,12 @@ class PlayerEngine extends ChangeNotifier {
         throw StateError('stream has no audio track');
       }
 
+      _audioFormat = audioFormat;
       _audio = Player();
       await _audio!.open(Media(audioFormat.url), play: false);
       await _audio!.setVolume(_volume * 100);
       await _audio!.setRate(_speed);
+      await _applyStableVolume();
 
       if (!audioOnly) {
         _video = Player();
@@ -280,6 +296,7 @@ class PlayerEngine extends ChangeNotifier {
       if (!audioOnly) _controller = VideoController(player);
       await player.setVolume(_volume * 100);
       await player.setRate(_speed);
+      _audioFormat = null;
       _wire(player, label: 'hls');
       await player.open(Media(url), play: false);
 
@@ -390,6 +407,61 @@ class PlayerEngine extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Even out the mix, or stop doing that.
+  ///
+  /// media_kit exposes no filter API, but mpv does, so this sets the `af`
+  /// property through the platform player. It is the one place in the engine
+  /// that reaches under the wrapper, hence the guard: on a platform where the
+  /// property cannot be set, playback continues with the original mix rather
+  /// than failing.
+  Future<void> setStableVolume(bool on) async {
+    _stableVolume = on;
+    await _applyStableVolume();
+    notifyListeners();
+  }
+
+  Future<void> _applyStableVolume() async {
+    final audio = _audio;
+    if (audio == null) return;
+    try {
+      // `dynaudnorm` with a 200 ms window: fast enough to catch a spoken
+      // sentence, slow enough not to pump on music.
+      final filter = _stableVolume ? 'dynaudnorm=f=200:g=15' : '';
+      await (audio.platform as dynamic).setProperty('af', filter);
+    } catch (e) {
+      diag.Diagnostics.record('stable volume', e);
+    }
+  }
+
+  /// Switch to another audio track without losing the place.
+  ///
+  /// Orin plays the audio track in its own player, so "switching language" is
+  /// opening the other URL at the same position — no muxing, no gap beyond the
+  /// time it takes the new track to start.
+  Future<void> switchAudio(core.StreamFormat format) async {
+    final old = _audio;
+    if (old == null) return;
+    final at = _position;
+    final wasPlaying = _playing;
+    try {
+      final next = Player();
+      await next.setVolume(_volume * 100);
+      await next.setRate(_speed);
+      await next.open(Media(format.url), play: false);
+      _wire(next, label: 'audio');
+      _audio = next;
+      _audioFormat = format;
+      await _applyStableVolume();
+      if (at > Duration.zero) await next.seek(at);
+      if (wasPlaying) await next.play();
+      await old.dispose();
+    } catch (e) {
+      _error = '$e';
+      diag.Diagnostics.record('audio switch', e);
+    }
+    notifyListeners();
+  }
+
   /// Background playback: drop the video renderer, keep audio running.
   Future<void> setAudioOnly(bool audioOnly) async {
     if (_audio == null) return;
@@ -475,6 +547,7 @@ class PlayerEngine extends ChangeNotifier {
     _video = null;
     _audio = null;
     _controller = null;
+    _audioFormat = null;
     _single = false;
     _ready = false;
     _playing = false;
