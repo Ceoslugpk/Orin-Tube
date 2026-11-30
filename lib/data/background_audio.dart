@@ -214,6 +214,24 @@ class BackgroundAudio {
     }
   }
 
+  /// Asks for the notification permission on Android 13+ and answers whether
+  /// the card may be posted.
+  ///
+  /// Only the first call shows the dialog; later calls report the stored answer,
+  /// so the player can call this every time without ever nagging. A denial is
+  /// not a failure — the foreground service still runs, which is what keeps the
+  /// audio alive; only the card in the shade goes missing.
+  Future<bool> requestPostNotifications() async {
+    if (!supported) return false;
+    try {
+      return await _channel.invokeMethod<bool>('requestNotifications') ?? false;
+    } catch (_) {
+      // An old APK without the verb, or a platform that cannot answer: fall
+      // back to asking whether it is already allowed rather than failing.
+      return canPostNotifications();
+    }
+  }
+
   Future<void> _invoke(String method, Map<String, Object?> args) async {
     try {
       await _channel.invokeMethod<void>(method, args);
