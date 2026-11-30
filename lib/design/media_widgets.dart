@@ -4,6 +4,7 @@ import '../data/models.dart';
 import 'orin_glass.dart';
 import 'orin_icon.dart';
 import 'orin_icons.dart';
+import 'skeleton.dart';
 import 'tokens.dart';
 
 /// 16:9 artwork: real thumbnail when the network gives us one, Orin gradient art
@@ -32,29 +33,38 @@ class VideoThumb extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
+            // One neutral grey, the same for every card: see `Video.art`.
             DecoratedBox(decoration: BoxDecoration(gradient: video.art)),
             if (video.thumbnail.isNotEmpty)
               Image.network(
                 video.thumbnail,
                 fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                loadingBuilder: (context, child, progress) =>
-                    progress == null ? child : const SizedBox.shrink(),
+                // The wait is a shimmer in the same grey, not a second shade of
+                // it. Three different placeholders used to meet on one screen —
+                // the gradient here, `SkeletonBox` in the rails, and the black
+                // behind them — so a feed arriving looked like three different
+                // apps loading.
+                loadingBuilder: (context, child, progress) => progress == null
+                    ? child
+                    : SkeletonBox(radius: radius),
               ),
-            // motif — a big soft ring, so gradient artwork never looks like a
-            // flat fill
-            Positioned(
-              left: -30,
-              top: -40,
-              child: Container(
-                width: 130,
-                height: 130,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: OrinColor.fillStrong, width: 1.2),
+            // The ring is a motif for artwork that is standing in for a picture
+            // that is not coming. Over a thumbnail that is merely late it was
+            // decoration on top of the content.
+            if (video.thumbnail.isEmpty)
+              Positioned(
+                left: -30,
+                top: -40,
+                child: Container(
+                  width: 130,
+                  height: 130,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: OrinColor.fillStrong, width: 1.2),
+                  ),
                 ),
               ),
-            ),
             if (showDuration && (video.duration.isNotEmpty || video.isLive))
               Positioned(
                 right: 8,
