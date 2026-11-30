@@ -158,9 +158,16 @@ class _OrinAppState extends State<OrinApp> with WidgetsBindingObserver {
                 // Shorts, Search, Settings) had none, so every line of text on
                 // those screens came out underlined in yellow: Flutter telling us
                 // our widget tree was wrong, in the most visible way it has.
+                // The splash sits *above* the navigator, so it covers dialogs
+                // too. Hung off `home` it sat below every route: on a fresh
+                // install `initState` raises the study notice, and the first
+                // second of the splash played behind a dimmed barrier with the
+                // notice painted on top of it. It goes inside the `Material`
+                // (so it inherits the theme's text style) and inside the window
+                // chrome (which belongs to the window, not to a route).
                 child: Material(
                   type: MaterialType.transparency,
-                  child: child ?? const SizedBox.shrink(),
+                  child: SplashGate(child: child ?? const SizedBox.shrink()),
                 ),
               ),
             );
@@ -170,16 +177,12 @@ class _OrinAppState extends State<OrinApp> with WidgetsBindingObserver {
               _themeData(palette, Brightness.light, reduce: _reduce(context)),
           darkTheme:
               _themeData(palette, Brightness.dark, reduce: _reduce(context)),
-          // The animated splash covers the shell for its first 1.5 s. It is a
-          // cover, not a gate: the shell is built underneath from the first
-          // frame, so the animation costs nothing but the animation.
-          //
           // Deliberately not `const`: a const child is the same widget instance
           // on every rebuild, and Flutter skips rebuilding an element whose
           // widget is identical. That silently froze the shell against the very
           // thing it was supposed to show — a theme change.
           // ignore: prefer_const_constructors
-          home: SplashGate(child: OrinShell()),
+          home: OrinShell(),
         );
       },
     );
