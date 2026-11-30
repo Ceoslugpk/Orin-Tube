@@ -18,6 +18,14 @@ typedef MeteredProbe = Future<bool> Function();
 class NetworkGuard {
   NetworkGuard({MeteredProbe? probe}) : _probe = probe ?? _channelProbe;
 
+  /// The one instance the app shares.
+  ///
+  /// The cache in here is the point: the stream policy asks this every time a
+  /// video opens, and a fresh instance per call would mean a platform round trip
+  /// per video for an answer that changes when the user switches network, not
+  /// when the video does.
+  static final NetworkGuard shared = NetworkGuard();
+
   final MeteredProbe _probe;
 
   static const _channel = MethodChannel('dev.orin.orintube/network');
