@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Orin Tube mark, 16 to 20 px: the glyph alone">
+  <rect width="1024" height="1024" rx="224" ry="224" fill="#0A0A0B"/>
+  <path d="M398 284 L740 512 L398 740 Z"
+        fill="#F7F7F7" stroke="#F7F7F7" stroke-width="49.4" stroke-linejoin="round"/>
+</svg>
