@@ -48,6 +48,7 @@ abstract final class OrinIcons {
   static const String sliders = '$dir/sliders.svg';
   static const String cast = '$dir/cast.svg';
   static const String heart = '$dir/heart.svg';
+  static const String lock = '$dir/lock.svg';
   static const String pin = '$dir/pin.svg';
   static const String trash = '$dir/trash.svg';
   static const String shield = '$dir/shield.svg';
