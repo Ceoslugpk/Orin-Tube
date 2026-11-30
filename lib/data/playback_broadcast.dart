@@ -7,6 +7,7 @@
 /// going away.
 library;
 
+import 'package:flutter/foundation.dart';
 import 'package:lt_core/lt_core.dart' as core;
 
 import 'background_audio.dart';
@@ -137,6 +138,11 @@ class PlaybackBroadcast {
     queue.setCurrent(node.videoId);
     _push();
   }
+
+  /// Feeds a command straight in, for tests: the real path is the method
+  /// channel, which a unit test has no phone to answer on.
+  @visibleForTesting
+  Future<void> handleForTest(PlaybackEvent event) => _handle(event);
 
   /// The watch page reports the video it opened, which is what the card shows
   /// even before the engine has a position of its own.

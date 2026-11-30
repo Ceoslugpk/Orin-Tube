@@ -4,6 +4,7 @@ import 'package:lt_core/lt_core.dart' as core;
 import 'package:orintube/data/background_audio.dart';
 import 'package:orintube/data/playback_broadcast.dart';
 import 'package:orintube/data/playback_queue.dart';
+import 'package:orintube/data/models.dart';
 import 'package:orintube/data/player_engine.dart';
 
 /// What the lock screen is told, and what its buttons do to the player.
@@ -15,26 +16,30 @@ core.StreamInfo info({
   int seconds = 600,
   String title = 'A video',
   String author = 'A channel',
-}) => core.StreamInfo(
-  videoId: 'A',
-  title: title,
-  author: author,
-  channelId: 'UCchannel000000000000000',
-  durationSeconds: seconds,
-  viewCount: 1,
-  uploadDate: 'today',
-  description: '',
-  thumbnails: const ['https://example.invalid/small.jpg', 'https://example.invalid/big.jpg'],
-  videoStreams: const [],
-  audioStreams: const [],
-  captions: const [],
-  chapters: const [],
-  relatedVideoIds: const [],
-  isLive: false,
-  clientUsed: 'TEST',
-  serverAbrUrl: null,
-  hlsUrl: null,
-);
+}) =>
+    core.StreamInfo(
+      videoId: 'A',
+      title: title,
+      author: author,
+      channelId: 'UCchannel000000000000000',
+      durationSeconds: seconds,
+      viewCount: 1,
+      uploadDate: 'today',
+      description: '',
+      thumbnails: const [
+        'https://example.invalid/small.jpg',
+        'https://example.invalid/big.jpg'
+      ],
+      videoStreams: const [],
+      audioStreams: const [],
+      captions: const [],
+      chapters: const [],
+      relatedVideoIds: const [],
+      isLive: false,
+      clientUsed: 'TEST',
+      serverAbrUrl: null,
+      hlsUrl: null,
+    );
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -53,12 +58,14 @@ void main() {
     });
 
     test('title and channel are the card, not the id', () {
-      final card = cardFor(PlayerEngine()..debugSetInfo(info()), queueNext: 0, queuePrevious: 0);
+      final card = cardFor(PlayerEngine()..debugSetInfo(info()),
+          queueNext: 0, queuePrevious: 0);
       expect(card.title, 'A video');
       expect(card.artist, 'A channel');
     });
 
-    test('a video with no thumbnail sends no artwork rather than a broken URL', () {
+    test('a video with no thumbnail sends no artwork rather than a broken URL',
+        () {
       final engine = PlayerEngine()
         ..debugSetInfo(
           core.StreamInfo(
@@ -105,7 +112,9 @@ void main() {
           QueuedVideo(videoId: 'B', title: 'B', channel: 'C'),
         ])
         ..setCurrent('A');
-      final card = cardFor(PlayerEngine()..debugSetInfo(info()), queueNext: queue.next == null ? 0 : 1, queuePrevious: queue.previous == null ? 0 : 1);
+      final card = cardFor(PlayerEngine()..debugSetInfo(info()),
+          queueNext: queue.next == null ? 0 : 1,
+          queuePrevious: queue.previous == null ? 0 : 1);
       expect(card.canNext, isTrue);
       expect(card.canPrevious, isFalse, reason: 'A is the first of two');
     });
@@ -118,20 +127,20 @@ void main() {
       calls = [];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
-            const MethodChannel('dev.orin.orintube/playback'),
-            (call) async {
-              calls.add(call.method);
-              return null;
-            },
-          );
+        const MethodChannel('dev.orin.orintube/playback'),
+        (call) async {
+          calls.add(call.method);
+          return null;
+        },
+      );
     });
 
     tearDown(() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
-            const MethodChannel('dev.orin.orintube/playback'),
-            null,
-          );
+        const MethodChannel('dev.orin.orintube/playback'),
+        null,
+      );
     });
 
     test('a stop pauses first and then takes the card away', () async {
@@ -144,7 +153,8 @@ void main() {
     });
 
     test('an unknown command does nothing at all', () async {
-      final broadcast = PlaybackBroadcast()..attach(PlayerEngine()..debugSetInfo(info()));
+      final broadcast = PlaybackBroadcast()
+        ..attach(PlayerEngine()..debugSetInfo(info()));
       expect(
         () => broadcast.handleForTest(const PlaybackEvent(null)),
         returnsNormally,
