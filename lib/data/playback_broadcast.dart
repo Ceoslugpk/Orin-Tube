@@ -7,6 +7,8 @@
 /// going away.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:lt_core/lt_core.dart' as core;
 
@@ -49,6 +51,11 @@ class PlaybackBroadcast {
   /// The volume to come back to after a notification ducks the audio.
   double? _volumeBeforeDuck;
 
+  /// Whether the notification permission has been asked for this run. Android
+  /// only draws the dialog once, so this is about not spending a channel round
+  /// trip (and a log line) on every video.
+  bool _askedNotifications = false;
+
   /// Follows [engine]'s state and answers its system commands.
   void attach(PlayerEngine engine) {
     if (identical(_engine, engine) && _started) return;
@@ -57,7 +64,21 @@ class PlaybackBroadcast {
     audio.listen();
     audio.onEvent = _handle;
     engine.addListener(_push);
+    // The card is the first thing a lock screen would need, and on Android 13+
+    // the permission has to be granted before it can be drawn. Asking here
+    // means asking when the player opens, which is the only moment a dialog is
+    // not an interruption — and it is fire-and-forget, because a denial must
+    // never hold up the video.
+    unawaited(_askNotifications());
     _push();
+  }
+
+  /// Asks for the notification permission once per run. Never awaited by
+  /// anything that plays.
+  Future<void> _askNotifications() async {
+    if (_askedNotifications) return;
+    _askedNotifications = true;
+    await audio.requestPostNotifications();
   }
 
   void detach() {
