@@ -95,8 +95,10 @@ class FeedPreviewController extends ChangeNotifier {
 
   Future<void> open(String videoId) async {
     if (_videoId == videoId) return;
-    final generation = ++_generation;
+    // Close first, *then* take the generation: closing bumps it, so taking it
+    // before would make every request look superseded and nothing would play.
     await close();
+    final generation = ++_generation;
 
     final engine = _engine ??= _engineFactory();
     _videoId = videoId;
