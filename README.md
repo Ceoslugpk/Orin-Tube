@@ -5,6 +5,7 @@ branch carries only the zips, so `main` stays source-only.
 
 | Round | Version | File | What it is |
 |---|---|---|---|
+| **R34** | `0.1.0+34` / `0.1.0-34` | `orin-tube-round34.zip`, `orin-tube-0.1.0-34.x86_64.rpm` | **the `r25` branch built** — R25 restored, then rounds 33–34: background audio, pinch, touch lock, metered quality |
 | **R25** | `0.1.0+25` / `0.1.0-25` | `orin-tube-r25.zip`, `orin-tube-0.1.0-25.x86_64.rpm` | **the recovered R25 tree, built** — the sidebar and player you asked for |
 | R31 | `0.1.0+31` | `orin-tube-round31.zip`, `orin-tube-0.1.0-31.x86_64.rpm` | the current line |
 | 31 | `0.1.0+31` | `orin-tube-round31.zip` | full source, 649 files — **the desktop sidebar restored** |
@@ -109,3 +110,35 @@ account popover) that fail on the `+31` build. That is worth chasing: on `+31`,
 One line of the spec had to change to build on rpm 4.20: the `0.1.0-24`
 changelog entry was dated `Thu Nov 27 2026` and the next entry `Sat Nov 28 2026`,
 which newer rpm rejects as out of order. Nothing else was touched.
+
+
+---
+
+## R34 — the mobile player, built on the recovered R25 base
+
+Branch **`r25`**, commit `805184d`, version `0.1.0+34`. This is the R25 tree with
+rounds 33 and 34 on top — **not** the old `0.1.0+31` line, and it does not contain
+that line's Library or sidebar work.
+
+    orin-tube-0.1.0-34.x86_64.rpm   12 MB   desktop build, 0.1.0-34
+    orin-tube-round34.zip          2.8 MB   the full source tree, 575 files
+
+What is in it:
+
+* **Background audio (Android)** — a `mediaPlayback` foreground service with a
+  platform `MediaSession`: media card, lock-screen controls, headset buttons,
+  audio focus in all four cases, the unplug-your-headphones pause, and a partial
+  wake lock held while playing. The card is posted when the app is backgrounded;
+  Android 13's notification permission is asked for then.
+* **Pinch** on the picture (out → fullscreen, in → mini player) and **touch lock**.
+* **Fullscreen when the phone turns**, off by default.
+* **Quality**: 720p ceiling on metered connections, one ordered policy shared by
+  the page and the mini player, and an exact pick — 1080p now means 1080p.
+* A **stale googlevideo link** is retried with a freshly resolved stream before
+  the error card is drawn.
+* Desktop: the **system title bar** is the header again, and every thumbnail
+  waits in **one grey**.
+
+Verified here: `flutter analyze` clean, 649 tests pass (1 network test fails
+identically on untouched R25), Kotlin compiles against `android.jar` 36, Linux
+build and smoke pass. **Not verified:** anything that needs a phone.
