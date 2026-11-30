@@ -604,6 +604,9 @@ class OrinSettings {
     this.ambientMode = false,
     this.playbackInFeeds = false,
     this.mobileDataLimit = true,
+    this.miniLeft = -1,
+    this.miniTop = -1,
+    this.miniWidth = 0,
   });
 
   final int maxVideoHeight;
@@ -733,6 +736,16 @@ class OrinSettings {
   /// wants full quality on mobile data can say so.
   final bool mobileDataLimit;
 
+  /// Where the desktop mini player was left, and how wide it was.
+  ///
+  /// `-1, -1, 0` is the sentinel for "never placed", which is what a build
+  /// before this one wrote by not writing anything — see
+  /// `features/watch/mini_player_geometry.dart`, which is the only reader and
+  /// the only thing that knows how to fall back to the default corner.
+  final double miniLeft;
+  final double miniTop;
+  final double miniWidth;
+
   OrinSettings copyWith({
     int? maxVideoHeight,
     String? downloadDir,
@@ -771,6 +784,9 @@ class OrinSettings {
     bool? ambientMode,
     bool? playbackInFeeds,
     bool? mobileDataLimit,
+    double? miniLeft,
+    double? miniTop,
+    double? miniWidth,
   }) =>
       OrinSettings(
         maxVideoHeight: maxVideoHeight ?? this.maxVideoHeight,
@@ -811,6 +827,9 @@ class OrinSettings {
         ambientMode: ambientMode ?? this.ambientMode,
         playbackInFeeds: playbackInFeeds ?? this.playbackInFeeds,
         mobileDataLimit: mobileDataLimit ?? this.mobileDataLimit,
+        miniLeft: miniLeft ?? this.miniLeft,
+        miniTop: miniTop ?? this.miniTop,
+        miniWidth: miniWidth ?? this.miniWidth,
       );
 
   Map<String, dynamic> toJson() => {
@@ -851,6 +870,9 @@ class OrinSettings {
         'ambientMode': ambientMode,
         'playbackInFeeds': playbackInFeeds,
         'mobileDataLimit': mobileDataLimit,
+        'miniLeft': miniLeft,
+        'miniTop': miniTop,
+        'miniWidth': miniWidth,
       };
 
   static OrinSettings fromJson(Map<String, dynamic> j) => OrinSettings(
@@ -894,6 +916,9 @@ class OrinSettings {
         ambientMode: j['ambientMode'] as bool? ?? false,
         playbackInFeeds: j['playbackInFeeds'] as bool? ?? false,
         mobileDataLimit: j['mobileDataLimit'] as bool? ?? true,
+        miniLeft: (j['miniLeft'] as num?)?.toDouble() ?? -1,
+        miniTop: (j['miniTop'] as num?)?.toDouble() ?? -1,
+        miniWidth: (j['miniWidth'] as num?)?.toDouble() ?? 0,
       );
 }
 
