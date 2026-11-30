@@ -120,7 +120,11 @@ class _SplashScreenState extends State<SplashScreen>
               ),
             ),
             if (widget.showWordmark) ...[
-              const SizedBox(height: OrinSpace.x4),
+              // A full step, not a nudge: at 16 px the descender of the
+              // wordmark sat inside the halo's glow and the two read as one
+              // smudged object. The mark's own box already carries 3 px of
+              // slack under the ring, so this lands at ~27 px of air.
+              const SizedBox(height: OrinSpace.x6),
               FadeTransition(
                 opacity: wordIn,
                 child: SlideTransition(
