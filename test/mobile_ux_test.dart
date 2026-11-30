@@ -42,8 +42,7 @@ void main() {
     } catch (_) {}
   });
 
-  Future<void> boot(WidgetTester tester,
-      {Size size = const Size(1280, 900)}) async {
+  Future<void> boot(WidgetTester tester, {Size size = const Size(1280, 900)}) async {
     await tester.runAsync(
       () => Session.boot(
         dataOverride: tmp.path,
@@ -112,10 +111,10 @@ void main() {
       expect(find.text('Keyboard shortcuts'), findsNothing);
     });
 
-    testWidgets('Shift + ? opens it from anywhere in the shell',
-        (tester) async {
+    testWidgets('Shift + ? opens it from anywhere in the shell', (tester) async {
       await boot(tester);
       await tester.pumpWidget(const OrinApp());
+      await tester.pump(const Duration(milliseconds: 2000)); // the splash holds the first 1.5 s
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 260));
 
@@ -187,6 +186,7 @@ void main() {
     ) async {
       await boot(tester);
       await tester.pumpWidget(const OrinApp());
+      await tester.pump(const Duration(milliseconds: 2000)); // the splash holds the first 1.5 s
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 260));
       expect(shown(tester, HomePage), isTrue);
@@ -212,6 +212,7 @@ void main() {
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await boot(tester, size: const Size(320, 640));
       await tester.pumpWidget(const OrinApp());
+      await tester.pump(const Duration(milliseconds: 2000)); // the splash holds the first 1.5 s
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 260));
 
@@ -235,6 +236,7 @@ void main() {
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await boot(tester, size: const Size(360, 720));
       await tester.pumpWidget(const OrinApp());
+      await tester.pump(const Duration(milliseconds: 2000)); // the splash holds the first 1.5 s
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 260));
       final small = tester.getSize(find.text('Home')).height;
