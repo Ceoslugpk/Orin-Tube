@@ -7,6 +7,8 @@ import 'app/window_chrome.dart';
 import 'data/diagnostics.dart';
 import 'data/frame_stats.dart';
 import 'data/orin_links.dart';
+import 'data/playback_host.dart';
+import 'data/playback_launcher.dart';
 import 'data/session.dart';
 
 /// Orin Tube.
@@ -40,6 +42,19 @@ Future<void> main(List<String> args) async {
   // Desktop only, and non-fatal: a window manager that refuses loses its custom
   // title bar, not the app.
   await installDesktopChrome();
+
+  // Background audio's two halves, joined once: the system's buttons to the one
+  // engine, and the card's next/previous back into the launcher. On a desktop
+  // both are no-ops, which is the point of keeping them here rather than in the
+  // player.
+  final host = PlaybackHost.instance;
+  host.attachSystemAudio();
+  host.playNextFromCard = (video) async {
+    final engine = host.acquire();
+    final info = await launchInEngine(engine, video.videoId);
+    if (info == null) return;
+    host.adopt(engine, info: info, thumbnail: video.thumbnail);
+  };
 
   // A desktop launch can carry a URL (`orin-tube orintube://watch?v=…`, which is
   // what the .desktop file's `%U` produces). Read here, opened after the first
