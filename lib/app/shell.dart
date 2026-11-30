@@ -10,6 +10,8 @@ import '../features/home/home_page.dart';
 import '../features/home/subscriptions_page.dart';
 import '../features/library/library_page.dart';
 import '../features/search/search_page.dart';
+import '../features/settings/settings_page.dart';
+import '../features/shorts/shorts_page.dart';
 import '../features/trends/trends_page.dart';
 import '../features/watch/mini_player.dart';
 import 'window_chrome.dart';
@@ -98,7 +100,6 @@ class _OrinShellState extends State<OrinShell> {
                           children: [
                             if (isWide)
                               _Rail(
-                                tabs: _tabs,
                                 index: _index,
                                 onSelect: (i) => setState(() => _index = i),
                               ),
@@ -266,85 +267,371 @@ class _TabButton extends StatelessWidget {
   }
 }
 
-/// Desktop rail — same glass language, vertical, with the active plate behind.
-class _Rail extends StatelessWidget {
-  const _Rail({
-    required this.tabs,
-    required this.index,
-    required this.onSelect,
+/// One row of the desktop rail.
+///
+/// Round 25's sidebar had ten of these, each with a hint under the label —
+/// "History / What you watched", "Downloads / Offline". Round 26 consolidated
+/// Subscriptions, History, Saved and Downloads *into* the Library tab and the
+/// rail shrank to four bare words in the middle of a 900 px column. This puts
+/// the ten back, wired to what exists now: a shell tab, a pushed page, or a
+/// Library section.
+class _RailEntry {
+  const _RailEntry({
+    required this.label,
+    required this.hint,
+    required this.icon,
+    this.tab,
+    this.section,
+    this.open,
   });
 
-  final List<({String label, String icon})> tabs;
+  final String label;
+  final String hint;
+  final String icon;
+
+  /// Shell tab to switch to.
+  final int? tab;
+
+  /// Library section to open, when this row lives inside the Library.
+  final int? section;
+
+  /// A page to push, for the rows that are not tabs.
+  final WidgetBuilder? open;
+}
+
+/// Desktop rail: the brand at the top, then every destination the app has, then
+/// the control that folds it away.
+class _Rail extends StatefulWidget {
+  const _Rail({required this.index, required this.onSelect});
+
   final int index;
   final ValueChanged<int> onSelect;
 
   @override
+  State<_Rail> createState() => _RailState();
+}
+
+class _RailState extends State<_Rail> {
+  bool _collapsed = false;
+
+  /// Library's sections, in the order `LibraryPage` holds them.
+  static const _libraryTab = 3;
+  static const _subsTab = 2;
+
+  @override
   Widget build(BuildContext context) {
-    // A desktop sidebar: icon and label side by side, always legible, 208 dp
-    // wide. The 84 dp icon-above-label rail was a phone tab bar turned on its
-    // side — on a 1180 px window it left 1100 px of rail-less space above and
-    // below four tiny glyphs, and made "Subscriptions" the tightest typography
-    // in the app (it had to be scaled down to fit).
+    final entries = <_RailEntry>[
+      const _RailEntry(
+        label: 'Home',
+        hint: 'For you',
+        icon: OrinIcons.home,
+        tab: 0,
+      ),
+      const _RailEntry(
+        label: 'Trends',
+        hint: 'Right now',
+        icon: OrinIcons.trending,
+        tab: 1,
+      ),
+      const _RailEntry(
+        label: 'Library',
+        hint: 'Subscriptions, history, offline',
+        icon: OrinIcons.library,
+        tab: _libraryTab,
+      ),
+      _RailEntry(
+        label: 'Shorts',
+        hint: 'Vertical feed',
+        icon: OrinIcons.play,
+        open: (_) => const ShortsPage(),
+      ),
+      const _RailEntry(
+        label: 'Subscriptions',
+        hint: 'Channels you follow',
+        icon: OrinIcons.subs,
+        tab: _subsTab,
+      ),
+      const _RailEntry(
+        label: 'History',
+        hint: 'What you watched',
+        icon: OrinIcons.history,
+        tab: _libraryTab,
+        section: 1,
+      ),
+      const _RailEntry(
+        label: 'Downloads',
+        hint: 'Offline',
+        icon: OrinIcons.download,
+        tab: _libraryTab,
+        section: 3,
+      ),
+      const _RailEntry(
+        label: 'Saved',
+        hint: 'Watch later',
+        icon: OrinIcons.bookmark,
+        tab: _libraryTab,
+        section: 2,
+      ),
+      _RailEntry(
+        label: 'Search',
+        hint: 'Find anything',
+        icon: OrinIcons.search,
+        open: (_) => const SearchPage(),
+      ),
+      _RailEntry(
+        label: 'Settings',
+        hint: 'Everything else',
+        icon: OrinIcons.settings,
+        open: (_) => const SettingsPage(),
+      ),
+    ];
+
+    // A divider between the destinations and the rest, the way the round-25
+    // sidebar had one: the eye groups "browse" apart from "your stuff".
+    const dividerAfter = {2, 7};
+
+    final width = _collapsed ? 74.0 : 216.0;
+
     return SizedBox(
-      width: 208,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          for (var i = 0; i < tabs.length; i++)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 12),
-              child: GestureDetector(
-                onTap: () => onSelect(i),
-                behavior: HitTestBehavior.opaque,
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: AnimatedContainer(
-                    duration: OrinMotion.fast,
-                    curve: OrinMotion.out,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 11,
+      width: width,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(OrinSpace.x3, 0, 0, OrinSpace.x3),
+        child: OrinGlass(
+          tier: OrinGlassTier.lg,
+          radius: OrinRadius.lg,
+          sweep: true,
+          fill: OrinColor.chromeFill,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // the brand, at the top of the sidebar where it belongs
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 16, 12, 12),
+                child: Row(
+                  children: [
+                    Image.asset(
+                      'assets/brand/orin_mark.png',
+                      width: 22,
+                      height: 22,
+                      filterQuality: FilterQuality.medium,
                     ),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(OrinRadius.md),
-                      color:
-                          i == index ? OrinColor.glassEdge : Colors.transparent,
-                      border: Border.all(
-                        color: i == index
-                            ? OrinColor.glassEdge
-                            : Colors.transparent,
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        OrinIcon(
-                          tabs[i].icon,
-                          size: 19,
-                          color: i == index ? OrinColor.brand1 : OrinColor.ink3,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            tabs[i].label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: OrinType.body.copyWith(
-                              fontSize: 13,
-                              fontWeight: i == index
-                                  ? FontWeight.w600
-                                  : FontWeight.w500,
-                              color:
-                                  i == index ? OrinColor.ink : OrinColor.ink2,
-                            ),
+                    if (!_collapsed) ...[
+                      const SizedBox(width: 9),
+                      Flexible(
+                        child: Text.rich(
+                          TextSpan(
+                            children: [
+                              const TextSpan(text: 'Orin'),
+                              TextSpan(
+                                text: ' Tube',
+                                style: TextStyle(
+                                  color: OrinColor.brand1,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: OrinType.body.copyWith(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: OrinColor.ink,
                           ),
                         ),
-                      ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                  children: [
+                    for (var i = 0; i < entries.length; i++) ...[
+                      _RailRow(
+                        entry: entries[i],
+                        selected: _isSelected(entries[i]),
+                        collapsed: _collapsed,
+                        onTap: () => _go(entries[i]),
+                      ),
+                      if (dividerAfter.contains(i))
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          child: Container(
+                            height: 1,
+                            color: OrinColor.glassEdge.withValues(alpha: .55),
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+                child: GestureDetector(
+                  onTap: () => setState(() => _collapsed = !_collapsed),
+                  behavior: HitTestBehavior.opaque,
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 9,
+                      ),
+                      child: Row(
+                        children: [
+                          OrinIcon(
+                            _collapsed ? OrinIcons.chevR : OrinIcons.chevD,
+                            size: 17,
+                            color: OrinColor.ink3,
+                          ),
+                          if (!_collapsed) ...[
+                            const SizedBox(width: 10),
+                            Text(
+                              'Collapse',
+                              style: OrinType.caption.copyWith(
+                                fontSize: 12,
+                                color: OrinColor.ink3,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// A Library row is only "current" when the Library is open *and* its section
+  /// is the one this row names — otherwise History would light up while Saved
+  /// is on screen.
+  bool _isSelected(_RailEntry entry) {
+    if (entry.tab != widget.index) return false;
+    if (entry.section == null) {
+      // Library itself is the parent row: current only when no child section
+      // claims the tab.
+      if (entry.tab != _libraryTab) return true;
+      return librarySectionShown.value == null;
+    }
+    return librarySectionShown.value == entry.section;
+  }
+
+  void _go(_RailEntry entry) {
+    final tab = entry.tab;
+    if (tab != null) {
+      widget.onSelect(tab);
+      if (entry.section != null) {
+        librarySectionRequest.value = entry.section;
+      }
+      return;
+    }
+    final open = entry.open;
+    if (open == null) return;
+    Navigator.of(context).push(MaterialPageRoute(builder: open));
+  }
+}
+
+/// The row itself: icon, label, hint — the shape round 25's sidebar had.
+class _RailRow extends StatelessWidget {
+  const _RailRow({
+    required this.entry,
+    required this.selected,
+    required this.collapsed,
+    required this.onTap,
+  });
+
+  final _RailEntry entry;
+  final bool selected;
+  final bool collapsed;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final plate = AnimatedContainer(
+      duration: OrinMotion.fast,
+      curve: OrinMotion.out,
+      padding: EdgeInsets.symmetric(
+        horizontal: collapsed ? 0 : 11,
+        vertical: 9,
+      ),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(OrinRadius.md),
+        color: selected ? OrinColor.glassEdge : Colors.transparent,
+        border: Border.all(
+          color: selected ? OrinColor.glassEdge : Colors.transparent,
+        ),
+      ),
+      child: collapsed
+          ? Center(
+              child: OrinIcon(
+                entry.icon,
+                size: 19,
+                color: selected ? OrinColor.brand1 : OrinColor.ink3,
+              ),
+            )
+          : Row(
+              children: [
+                OrinIcon(
+                  entry.icon,
+                  size: 19,
+                  color: selected ? OrinColor.brand1 : OrinColor.ink3,
+                ),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        entry.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: OrinType.body.copyWith(
+                          fontSize: 13,
+                          fontWeight:
+                              selected ? FontWeight.w600 : FontWeight.w500,
+                          color: selected ? OrinColor.ink : OrinColor.ink2,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        entry.hint,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: OrinType.caption.copyWith(
+                          fontSize: 10.5,
+                          height: 1.25,
+                          color: OrinColor.ink3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-        ],
+    );
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: collapsed
+              ? Tooltip(message: '${entry.label} · ${entry.hint}', child: plate)
+              : plate,
+        ),
       ),
     );
   }
