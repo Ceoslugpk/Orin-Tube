@@ -1,6 +1,6 @@
 Name:           orin-tube
 Version:        0.1.0
-Release:        30%{?dist}
+Release:        31%{?dist}
 Summary:        Private, libre YouTube client — no account, no tracking
 
 License:        GPL-3.0-or-later
@@ -122,6 +122,19 @@ install -m 0644 %{SOURCE4} %{buildroot}%{_datadir}/icons/hicolor/512x512/apps/de
 %{_datadir}/icons/hicolor/512x512/apps/dev.orin.orintube.png
 
 %changelog
+* Mon Nov 30 2026 Orin Tube <noreply@orin.dev> - 0.1.0-31
+- The desktop sidebar is back. Round 26 folded Subscriptions, History, Saved and
+  Downloads into the Library tab and cut the rail to four bare words centred in a
+  900 px column; the brand moved out of the rail into the page header and every
+  hint line was dropped. The rail is again a panel that fills its column: the
+  brand at the top, ten rows with a hint under each label (Home/For you,
+  History/What you watched, Downloads/Offline, Saved/Watch later, Settings/
+  Everything else), dividers between the browse rows and the rest, and Collapse
+  to a 74 px icon-only rail. The Library's sections are addressable from the rail
+  again, so History, Downloads and Saved each get their own row and the row that
+  is lit matches the section on screen. The page header now says the page's name
+  on desktop, since the brand is in the rail.
+
 * Mon Nov 30 2026 Orin Tube <noreply@orin.dev> - 0.1.0-30
 - The player works on a phone again. Stable volume sets mpv's `af` to
   `dynaudnorm`; desktop libmpv has that filter, the Android and iOS libmpv builds
