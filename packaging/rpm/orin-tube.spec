@@ -1,6 +1,6 @@
 Name:           orin-tube
 Version:        0.1.0
-Release:        25%{?dist}
+Release:        34%{?dist}
 Summary:        Private, libre YouTube client — no account, no tracking
 
 License:        GPL-3.0-or-later
@@ -154,7 +154,32 @@ install -m 0644 %{SOURCE4} %{buildroot}%{_datadir}/icons/hicolor/512x512/apps/de
 %{_datadir}/icons/hicolor/512x512/apps/dev.orin.orintube.png
 
 %changelog
-* Thu Nov 27 2026 Orin Tube <noreply@orin.dev> - 0.1.0-24
+* Sun Nov 29 2026 Orin Tube <noreply@orin.dev> - 0.1.0-34
+- The mobile player, built on the recovered R25 tree. This release is the
+  `r25` branch: round 25 restored verbatim, then round 33 and round 34 on top.
+  It is *not* the old 0.1.0+31 line and does not contain its Library or sidebar
+  work.
+- Background audio (Android). A foreground service of the mediaPlayback type with
+  a platform MediaSession: the media card, the lock-screen controls, a headset's
+  buttons, audio focus in all four cases (a call pauses, a notification ducks,
+  focus back resumes), the pause when headphones are unplugged, and a partial
+  wake lock held while playing so a locked screen cannot starve the decoder. The
+  card is posted when the app is backgrounded, and Android 13's notification
+  permission is asked for at that moment rather than at launch.
+- Pinch on the picture: out to go fullscreen, in to drop to the mini player. And
+  touch lock, so a phone in a pocket cannot seek twenty minutes or turn the
+  volume to nothing.
+- Fullscreen when the phone turns (off by default, because a phone held sideways
+  to read a feed should not hand over the screen).
+- Quality: a 720p ceiling on metered connections, one ordered policy shared by
+  the watch page and the mini player, and an exact pick — 1080p in the menu now
+  plays 1080p or says it cannot, instead of quietly playing 720p.
+- A stale googlevideo link is retried with a freshly resolved stream before the
+  error card is drawn, once per surface, with "Reconnecting with a fresh link".
+- The desktop title bar is the system's again; the app no longer draws a second
+  header under it. One grey placeholder for every thumbnail, and the ring only
+  when there is no picture coming.
+* Sat Nov 28 2026 Orin Tube <noreply@orin.dev> - 0.1.0-24
 - A gentle reminder at startup. The app opens with a short notice — that many
   Muslim scholars hold listening to music to be haram, that this app was built
   with good intentions, and that what you watch is your own choice and
