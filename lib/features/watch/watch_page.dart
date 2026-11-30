@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:lt_core/lt_core.dart' as core;
 import 'package:media_kit_video/media_kit_video.dart' as mk;
+import 'package:window_manager/window_manager.dart';
 
 import '../../app/typing_guard.dart';
 import '../../data/channel_logos.dart';
@@ -1368,6 +1369,18 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
 
   Future<void> _toggleFullscreen() async {
     setState(() => _fullscreen = !_fullscreen);
+    // On a desktop the "screen" is the window, and `SystemChrome` cannot make a
+    // window bigger: the layout went fullscreen inside a 1180x780 window and
+    // the picture stayed that size, which is exactly what was reported. The
+    // window manager is the only thing that can actually fill the screen.
+    if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
+      try {
+        await windowManager.setFullScreen(_fullscreen);
+      } catch (_) {
+        // No window manager (a headless session): the layout still goes
+        // fullscreen, which is the best that can be done there.
+      }
+    }
     if (_fullscreen) {
       final lock = fullscreenOrientationsFor(
         Session.library.settings.fullscreenOrientation,
@@ -2678,7 +2691,13 @@ class _PlayerSurface extends StatelessWidget {
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          if (controller != null && !engine.isCompleted)
+                          // Unmounting the video at the end threw the last
+                          // frame away and painted the thumbnail instead: a
+                          // visible black gap between "finished" and "next
+                          // video", which is the report. mpv holds the last
+                          // frame, so the widget stays mounted and the next
+                          // video simply replaces what it is showing.
+                          if (controller != null)
                             mk.Video(
                               // Keyed by the controller: the CPU fallback replaces it,
                               // and without a new key the element keeps the old
@@ -2758,8 +2777,7 @@ class _PlayerSurface extends StatelessWidget {
                           // "black screen for a few seconds" in the report; the
                           // thumbnail covers it until a frame arrives, and goes
                           // away the moment the engine reports one.
-                          if (thumbnail.isNotEmpty &&
-                              (engine.isCompleted || !engine.hasPicture))
+                          if (thumbnail.isNotEmpty && !engine.hasPicture)
                             IgnorePointer(
                               child: Image.network(
                                 thumbnail,
@@ -2985,17 +3003,28 @@ class _PlayerSurface extends StatelessWidget {
                                                 CrossAxisAlignment.start,
                                             mainAxisSize: MainAxisSize.min,
                                             children: [
-                                              Text(
-                                                title,
-                                                maxLines: fullscreen ? 2 : 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: OrinType.title.copyWith(
-                                                  fontSize:
-                                                      fullscreen ? 17 : 14.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: Colors.white,
+                                              // Fullscreen only. Inline,
+                                              // the page already shows this
+                                              // title directly under the
+                                              // picture, and the copy of it
+                                              // inside the player was the
+                                              // duplicate in the report — two
+                                              // identical headings, one black
+                                              // and one over the video.
+                                              if (fullscreen)
+                                                Text(
+                                                  title,
+                                                  maxLines: 2,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style:
+                                                      OrinType.title.copyWith(
+                                                    fontSize: 17,
+                                                    fontWeight:
+                                                        FontWeight.w700,
+                                                    color: Colors.white,
+                                                  ),
                                                 ),
-                                              ),
                                               if (channel.isNotEmpty)
                                                 Padding(
                                                   padding:
