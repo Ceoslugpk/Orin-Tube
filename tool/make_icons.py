@@ -202,6 +202,12 @@ def build_android(master: Image.Image) -> None:
         save(silhouette(master, legacy),
              res / f"mipmap-{density}" / "ic_launcher_mono.png")
 
+        # The status-bar icon: a notification's small icon is drawn as a white
+        # silhouette, so it gets the mono mark at 24 dp rather than the coloured
+        # launcher disc (which renders as a featureless white blob).
+        save(silhouette(master, int(24 * scale)),
+             res / f"drawable-{density}" / "ic_stat_orin.png")
+
     # Adaptive icon descriptions: one per launcher alias, so switching aliases
     # switches the icon *and* its adaptive layers.
     anydpi = res / "mipmap-anydpi-v26"
