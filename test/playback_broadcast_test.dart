@@ -41,6 +41,20 @@ core.StreamInfo info({
       hlsUrl: null,
     );
 
+/// A [BackgroundAudio] that remembers being asked for the notification
+/// permission. The real one is inert off Android, so asking it anything proves
+/// nothing; this is the seam that can see the ask happen.
+class _SpyAudio extends BackgroundAudio {
+  int asks = 0;
+  bool answer = true;
+
+  @override
+  Future<bool> requestPostNotifications() async {
+    asks++;
+    return answer;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -159,6 +173,41 @@ void main() {
         () => broadcast.handleForTest(const PlaybackEvent(null)),
         returnsNormally,
       );
+      broadcast.detach();
+    });
+  });
+
+  group('the notification permission', () {
+    test('is asked once, when the player opens, not once per video', () async {
+      final audio = _SpyAudio();
+      final broadcast = PlaybackBroadcast(audio: audio);
+      broadcast
+          .attach(PlayerEngine()..debugSetInfo(info(title: 'first video')));
+      await Future<void>.delayed(Duration.zero);
+      expect(audio.asks, 1);
+
+      // Minimise, re-open, next video: the same broadcast instance follows the
+      // engine around the app, and a second dialog would be a second nag.
+      broadcast.detach();
+      broadcast
+          .attach(PlayerEngine()..debugSetInfo(info(title: 'second video')));
+      await Future<void>.delayed(Duration.zero);
+      expect(audio.asks, 1,
+          reason: 'Android only draws the dialog once anyway');
+
+      broadcast.detach();
+    });
+
+    test('a denial changes nothing about attaching', () async {
+      final audio = _SpyAudio()..answer = false;
+      final broadcast = PlaybackBroadcast(audio: audio);
+      expect(
+        () => broadcast.attach(PlayerEngine()..debugSetInfo(info())),
+        returnsNormally,
+        reason: 'the card is a bonus; playback is the product',
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(audio.asks, 1);
       broadcast.detach();
     });
   });
