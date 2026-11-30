@@ -5,6 +5,8 @@ branch carries only the zips, so `main` stays source-only.
 
 | Round | Version | File | What it is |
 |---|---|---|---|
+| **R25** | `0.1.0+25` / `0.1.0-25` | `orin-tube-r25.zip`, `orin-tube-0.1.0-25.x86_64.rpm` | **the recovered R25 tree, built** — the sidebar and player you asked for |
+| R31 | `0.1.0+31` | `orin-tube-round31.zip`, `orin-tube-0.1.0-31.x86_64.rpm` | the current line |
 | 31 | `0.1.0+31` | `orin-tube-round31.zip` | full source, 649 files — **the desktop sidebar restored** |
 | 31 | `0.1.0-31` | `orin-tube-0.1.0-31.x86_64.rpm` | Fedora/RHEL/openSUSE x86_64, 14 MB |
 | 30 | `0.1.0+30` | `orin-tube-round30.zip` | the player fix (superseded by 31) |
@@ -82,3 +84,28 @@ Verified on this tree with `tool/check_kotlin.sh` (kotlinc + `android.jar` API 3
 The APK itself is not built here — Gradle, R8 and the manifest are yours to run.
 
 Full write-up: `main:docs/round29-build-fix.md`.
+
+
+---
+
+## R25 recovered (this round)
+
+The R25 tree arrived as `orin-tube-src-r25.txt` (a zip with the wrong extension),
+`version: 0.1.0+25`, 3075 entries. It is now committed **verbatim** on the branch
+`r25` in this repository — commit `e1704ba` — so it can be diffed against and
+restored from rather than remembered.
+
+- `orin-tube-r25.zip` — the tree exactly as supplied
+- `orin-tube-0.1.0-25.x86_64.rpm` — built here from that tree: `flutter build linux
+  --release` → `packaging/linux/make-bundle.sh` (which writes `build-info`
+  `0.1.0+25`, verified inside the payload) → `rpmbuild`. 12 MB, 101 files.
+- `r25-home.png`, `r25-settings.png` — the built binary, screenshotted
+
+`tool/smoke-linux.sh` on this build: **SMOKE PASS — every screen painted
+content**, including the four click-driven cases (Trends, Library, Settings,
+account popover) that fail on the `+31` build. That is worth chasing: on `+31`,
+`xdotool` reports the pointer is not over the app window at all.
+
+One line of the spec had to change to build on rpm 4.20: the `0.1.0-24`
+changelog entry was dated `Thu Nov 27 2026` and the next entry `Sat Nov 28 2026`,
+which newer rpm rejects as out of order. Nothing else was touched.
