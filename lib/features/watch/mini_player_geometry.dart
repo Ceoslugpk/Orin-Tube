@@ -35,7 +35,13 @@ const double miniMargin = 16;
 const double miniSnapDistance = 80;
 
 /// The title strip below the picture: title, channel, clock, controls.
-const double miniCaptionHeight = 44;
+///
+/// Measured, not invented: 6 dp above the title, two text lines, then the 26 dp
+/// transport row and its 4 dp of padding. It used to be 44, which was where the
+/// strip *started* — a card sized from that number overflowed by 26 dp, and the
+/// only reason nobody saw it is that the card used to be as tall as its contents
+/// instead of exactly as tall as its geometry.
+const double miniCaptionHeight = 76;
 
 /// The card's height for a given width: the picture's 16:9 plus the strip.
 double miniHeightFor(double width) => width * 9 / 16 + miniCaptionHeight;
