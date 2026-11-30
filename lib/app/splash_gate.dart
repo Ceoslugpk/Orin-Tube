@@ -17,11 +17,11 @@ import '../design/tokens.dart';
 /// something honest.
 ///
 /// The animation is deliberately short: a mark that fades up and settles, a
-/// brand arc that turns behind it, a wordmark that arrives last. It is a
-/// splash, not an intro — it must never be the reason the app feels slow, which
-/// is why [SplashGate] waits for the **longer** of the boot and a 900 ms floor
-/// rather than a fixed delay, and why the whole thing is skipped when the
-/// platform asks for reduced motion.
+/// halo that turns behind it, a wordmark that arrives last. It is a splash, not
+/// an intro — it must never be the reason the app feels slow, which is why
+/// [SplashGate] waits for the **longer** of the boot and a 900 ms floor rather
+/// than a fixed delay, and why the whole thing is skipped when the platform asks
+/// for reduced motion.
 
 /// The mark's own colours — the launcher icon's, not the accent's.
 ///
@@ -42,7 +42,7 @@ const Duration orinSplashMinimum = Duration(milliseconds: 900);
 /// The cross-fade from the splash to the shell.
 const Duration orinSplashFade = Duration(milliseconds: 320);
 
-/// The splash itself: mark, arc, wordmark. Paints over whatever is behind it.
+/// The splash itself: mark, halo, wordmark. Paints over whatever is behind it.
 class OrinSplash extends StatefulWidget {
   const OrinSplash({super.key});
 
@@ -144,7 +144,7 @@ class _OrinSplashState extends State<OrinSplash> with TickerProviderStateMixin {
                   child: Stack(
                     alignment: Alignment.center,
                     children: [
-                      // The arc turns behind the mark: the one piece of
+                      // The halo turns behind the mark: the one piece of
                       // continuous motion, and the thing that says "working"
                       // without a spinner having to say it too.
                       AnimatedBuilder(
