@@ -215,6 +215,36 @@ device here — `OrinMediaSession.kt` has never been compiled, so the first
 `flutter build apk` is where its mistakes will show. That is what the checklist
 opens with.
 
+### Session 5 — the leftovers
+
+The three items session 4 left open, and nothing else.
+
+| Item | Where | Proof |
+|---|---|---|
+| POST_NOTIFICATIONS asked at runtime on Android 13+, once per run, when the player opens; a denial never blocks playback | `MainActivity.kt` (`requestNotifications`, `onRequestPermissionsResult`), `data/background_audio.dart`, `data/playback_broadcast.dart` | `background_audio_test` 14, `playback_broadcast_test` 9 |
+| Fullscreen chrome clears the cutout and the gesture bar (the video still runs edge to edge) | `features/watch/player_insets.dart`, wired around the chrome in `watch_page.dart` | `player_insets_test` 6 |
+| Desktop mini player: drag, snap to a corner, resize from the bottom-left grip, remembered in the settings | `mini_player.dart` (`_FloatingCard`), `data/models.dart` (`miniLeft`/`miniTop`/`miniWidth`) | `mini_player_card_test` 10 |
+| `miniCaptionHeight` corrected 44 → 76: the card is now sized from its geometry, and 44 was where the caption *started* | `mini_player_geometry.dart` | the card no longer overflows by 26 dp |
+
+Numbers: `flutter analyze lib` clean · `flutter test --exclude-tags live`
+**510 passed / 33 failed** — the same 33 in the same 27 Phase-0 files, all of
+them older than this round (`app/header_bar`, `data/network_status`,
+`features/reminder/*`, `download_pill`, the round-20-26 audits). Everything
+under `watch/`, `player`, `data/background_audio` and `data/feed_preview` passes.
+
+Still open, and honestly so:
+
+1. **Nothing on the Kotlin side has ever been compiled.** No Android SDK, no
+   emulator, no device in this sandbox. `flutter build apk --debug` is the first
+   step on a machine that has one; `docs/phase5-device-checklist.md` is the plan
+   for what comes after it.
+2. **Insets are tested, not seen.** The rules are pinned by widget tests and the
+   chrome is where the tests put it, but a notch is a physical thing: the first
+   phone frame is the real proof.
+3. **The mini player's memory is untested end to end.** `miniRestoredRect` and
+   the settings round trip are tested; the *write* happens on drag end and needs
+   a booted `Session.library`, which a widget test does not have.
+
 ### Screenshot status
 
 The full release build still cannot be photographed here: the frame pipeline
