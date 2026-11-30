@@ -104,10 +104,13 @@ void main() {
   group('4 · no black rectangle between videos', () {
     test('the thumbnail covers a video texture with no frame in it', () {
       final page = flat('lib/features/watch/watch_page.dart');
-      expect(
-        page,
-        contains('(engine.isCompleted || !engine.hasPicture)'),
-      );
+      // …and only while there is no frame. The gate used to include
+      // `engine.isCompleted`, which unmounted the video the moment playback
+      // ended and threw away mpv's last frame: the player went black for a
+      // second after every video (R35 report #7). A finished video still has
+      // its final picture, so it needs no thumbnail over it.
+      expect(page, contains('thumbnail.isNotEmpty && !engine.hasPicture'));
+      expect(page, isNot(contains('engine.isCompleted ||')));
       // …and it is fetched when the stream opens, not when it is needed.
       expect(page, contains('precacheImage(NetworkImage(warm), context)'));
     });
