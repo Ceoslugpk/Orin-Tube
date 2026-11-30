@@ -28,7 +28,7 @@ class Updates {
   /// anything had changed — which is a bad thing for a release to be unable to
   /// answer, and the first question anyone asks when a fix "does not work".
   /// `test/updates_test.dart` reads `pubspec.yaml` and fails if the two drift.
-  static const int build = 25;
+  static const int build = 35;
 
   /// What the About row shows: a version you can compare against a download.
   static String get label => '$version · build $build';
