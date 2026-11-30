@@ -268,12 +268,36 @@ class OrinMediaSession : Service() {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
+        // Transport buttons, built as a list rather than three fixed slots: a
+        // `Notification.Action` has no enabled flag, so an unavailable neighbour
+        // is left out (the lock screen dims it instead, from the PlaybackState
+        // action bits that publish() sets), and setShowActionsInCompactView is
+        // then given indices that exist — passing (0, 1, 2) unconditionally is
+        // how the compact view ends up pointing at actions that are not there.
+        val actions = mutableListOf<Notification.Action>()
+        if (canPrevious) {
+            actions += action(android.R.drawable.ic_media_previous, "Previous", ACTION_PREVIOUS)
+        }
+        actions += action(
+            if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+            if (playing) "Pause" else "Play",
+            if (playing) ACTION_PAUSE else ACTION_PLAY,
+        )
+        if (canNext) {
+            actions += action(android.R.drawable.ic_media_next, "Next", ACTION_NEXT)
+        }
         val style = Notification.MediaStyle()
-            .setShowActionsInCompactView(0, 1, 2)
         session?.sessionToken?.let { style.setMediaSession(it) }
+        if (actions.isNotEmpty()) {
+            style.setShowActionsInCompactView(*actions.indices.toList().toIntArray())
+        }
 
         builder
-            .setSmallIcon(R.mipmap.ic_launcher)
+            // A dedicated status icon, not the launcher one: a small icon is
+            // drawn as a white silhouette, and the launcher icon is a coloured
+            // disc, so it lands in the status bar as a featureless blob.
+            // `tool/make_icons.py` builds this from the same master.
+            .setSmallIcon(R.drawable.ic_stat_orin)
             .setContentTitle(title.ifEmpty { "Orin Tube" })
             .setContentText(artist)
             .setLargeIcon(artwork)
@@ -282,20 +306,23 @@ class OrinMediaSession : Service() {
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setStyle(style)
-            .addAction(action(android.R.drawable.ic_media_previous, "Previous", ACTION_PREVIOUS, canPrevious))
-            .addAction(
-                action(
-                    if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
-                    if (playing) "Pause" else "Play",
-                    if (playing) ACTION_PAUSE else ACTION_PLAY,
-                    true,
-                ),
-            )
-            .addAction(action(android.R.drawable.ic_media_next, "Next", ACTION_NEXT, canNext))
+        actions.forEach { builder.addAction(it) }
         return builder.build()
     }
 
-    private fun action(icon: Int, title: String, actionName: String, enabled: Boolean): Notification.Action {
+    /**
+     * One transport button.
+     *
+     * No `setSemanticAction` here, on purpose. That API takes the *messaging*
+     * semantics — `SEMANTIC_ACTION_REPLY`, `_MARK_AS_READ`, `_DELETE`, `_MUTE`,
+     * `_CALL` — and nothing else; there is no play, pause or skip semantic
+     * action at any API level. Writing one is what broke the first Android build
+     * of this file (`0.1.0+27`, `unresolved reference 'SEMANTIC_ACTION_PLAY'`).
+     * Media transport semantics come from the session's PlaybackState, which
+     * `publish()` already sets, so leaving this out is the correct choice and not
+     * merely a legal one.
+     */
+    private fun action(icon: Int, title: String, actionName: String): Notification.Action {
         val intent = Intent(this, OrinMediaSession::class.java).setAction(actionName)
         val pending = PendingIntent.getService(
             this,
@@ -303,18 +330,7 @@ class OrinMediaSession : Service() {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        return Notification.Action.Builder(icon, title, pending)
-            .setSemanticAction(
-                when (actionName) {
-                    ACTION_PLAY -> Notification.Action.SEMANTIC_ACTION_PLAY
-                    ACTION_PAUSE -> Notification.Action.SEMANTIC_ACTION_PAUSE
-                    ACTION_NEXT -> Notification.Action.SEMANTIC_ACTION_SKIP_TO_NEXT
-                    else -> Notification.Action.SEMANTIC_ACTION_SKIP_TO_PREVIOUS
-                },
-            )
-            .build()
-            .let { it }
-            .also { if (!enabled) Unit }
+        return Notification.Action.Builder(icon, title, pending).build()
     }
 
     private fun openApp(): PendingIntent {
