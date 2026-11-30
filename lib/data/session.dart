@@ -9,6 +9,7 @@ import 'download_locations.dart';
 import 'app_icon.dart';
 import 'download_queue.dart';
 import 'library.dart';
+import 'network_guard.dart';
 import 'orin_api.dart';
 import 'playback_queue.dart';
 
@@ -23,6 +24,11 @@ class Session {
   static late OrinApi api;
   static late Library library;
   static late DownloadQueue queue;
+
+  /// The metered-network probe, shared so its 20-second cache is shared: the
+  /// download queue and the quality ceiling are asking the same question about
+  /// the same connection.
+  static NetworkGuard net = NetworkGuard();
   static String dataDir = '';
   static bool ready = false;
 
