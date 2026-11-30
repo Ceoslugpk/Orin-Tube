@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:lt_core/lt_core.dart' as core;
 
+import 'playback_broadcast.dart';
 import 'player_engine.dart';
 
 /// Where playback lives when no watch page is on screen.
@@ -21,6 +22,12 @@ class PlaybackHost extends ChangeNotifier {
   PlayerEngine? _engine;
   core.StreamInfo? _info;
   String _thumbnail = '';
+
+  /// The lock-screen/notification mirror. It belongs here because the engine
+  /// does: closing the watch page hands playback to the mini player, and a
+  /// notification that vanishes at that moment is a notification that was never
+  /// really background audio.
+  final PlaybackBroadcast broadcast = PlaybackBroadcast();
 
   PlayerEngine? get engine => _engine;
   core.StreamInfo? get info => _info;
@@ -47,12 +54,16 @@ class PlaybackHost extends ChangeNotifier {
     _engine = engine;
     _info = info ?? engine.info;
     _thumbnail = thumbnail;
+    broadcast.attach(engine);
     notifyListeners();
   }
 
   /// Gives the engine back (the watch page is re-opening) and forgets it.
   PlayerEngine? release() {
     final engine = _engine;
+    // The watch page is taking the engine back: it will re-attach itself, so the
+    // broadcast follows the engine rather than the page.
+    broadcast.detach();
     _engine = null;
     _info = null;
     _thumbnail = '';
@@ -76,6 +87,7 @@ class PlaybackHost extends ChangeNotifier {
   /// Stops the mini player and frees the players.
   Future<void> stop() async {
     final engine = _engine;
+    await broadcast.shut();
     _engine = null;
     _info = null;
     _thumbnail = '';
