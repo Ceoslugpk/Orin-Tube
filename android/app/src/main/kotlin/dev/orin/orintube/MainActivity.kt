@@ -38,6 +38,9 @@ class MainActivity : FlutterActivity() {
 
     private var extractor: OrinExtractor? = null
 
+    /** The Dart call waiting on the permission dialog, if one is up. */
+    private var notificationResult: MethodChannel.Result? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -101,12 +104,11 @@ class MainActivity : FlutterActivity() {
                     setKeepAwake(on)
                     result.success(true)
                 }
-                "canPostNotifications" -> {
-                    val manager = getSystemService(NotificationManager::class.java)
-                    val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                        manager?.areNotificationsEnabled() == true
-                    result.success(allowed)
-                }
+                "canPostNotifications" -> result.success(notificationsAllowed())
+                // Android 13 made the media card a runtime permission. Asking
+                // is the only way to get it: the dialog can only come from an
+                // activity, so the bridge is the only place it can live.
+                "requestNotifications" -> requestNotifications(result)
                 else -> result.notImplemented()
             }
         }
@@ -135,6 +137,61 @@ class MainActivity : FlutterActivity() {
         putExtra("canPrevious", call.argument<Boolean>("canPrevious") ?: false)
         putExtra("position", (call.argument<Number>("position") ?: 0).toLong())
         putExtra("duration", (call.argument<Number>("duration") ?: 0).toLong())
+    }
+
+    /** Whether the media notification may be posted at all. */
+    private fun notificationsAllowed(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        val manager = getSystemService(NotificationManager::class.java)
+        return manager?.areNotificationsEnabled() == true &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    /**
+     * Asks for the notification permission, once, and answers when the dialog
+     * is closed.
+     *
+     * A denial is not an error: playback keeps working and the card simply does
+     * not appear (the service still runs, which is what keeps audio alive). The
+     * result is the *current* answer, so a Dart caller can decide whether to
+     * mention it — never whether to play.
+     */
+    private fun requestNotifications(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            notificationsAllowed()
+        ) {
+            result.success(true)
+            return
+        }
+        // A second call while the dialog is up would leak the first result.
+        if (notificationResult != null) {
+            result.success(false)
+            return
+        }
+        notificationResult = result
+        try {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                               POST_NOTIFICATIONS_REQUEST)
+        } catch (e: Exception) {
+            notificationResult = null
+            result.success(false)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != POST_NOTIFICATIONS_REQUEST) return
+        val pending = notificationResult ?: return
+        notificationResult = null
+        pending.success(
+            grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+        )
     }
 
     /**
@@ -191,5 +248,6 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         const val PIP_CHANNEL = "tube.orin/window"
+        private const val POST_NOTIFICATIONS_REQUEST = 41
     }
 }
